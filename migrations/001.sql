@@ -40,3 +40,12 @@ CREATE TABLE IF NOT EXISTS planning (
   updated_by text REFERENCES scouts(id),
   PRIMARY KEY(event,kind,item)
 );
+
+-- A trashed report keeps its original ID and revisions. Its normal status
+-- stays superseded until restored so it cannot occupy the approved slot.
+CREATE TABLE IF NOT EXISTS report_trash (
+  id text PRIMARY KEY REFERENCES reports(id),
+  actor text NOT NULL REFERENCES scouts(id),
+  removed_at timestamptz NOT NULL DEFAULT now(),
+  previous_status text NOT NULL
+);

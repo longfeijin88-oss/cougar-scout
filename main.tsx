@@ -16,7 +16,15 @@ import {
 import { get, set } from "idb-keyval";
 import QR from "qrcode";
 import { api, session, usePlan, flushPlans } from "./plans";
-import { load, saveRecord, sync, approve, filter, type Row } from "./records";
+import {
+  load,
+  saveRecord,
+  sync,
+  approve,
+  changeState,
+  filter,
+  type Row,
+} from "./records";
 import { stations, type User, type Report, type EventData } from "./model";
 import { readQR, csv } from "./transfer";
 import TeamAccess from "./TeamAccess";
@@ -154,6 +162,8 @@ function App({
   const [store, storeTo] = state<Awaited<ReturnType<typeof load>>>(),
     [data, replace] = state(empty),
     [initial, init] = state<Partial<Report>>();
+  const [trashed, showTrash] = state(false);
+  const [changing, setChanging] = state(false);
   const [checked, check] = state(false);
   const [online, connect] = state(navigator.onLine),
     [err, warn] = state(""),
@@ -201,6 +211,8 @@ function App({
     };
   }, []);
   useEffect(() => {
+    showTrash(false);
+    showQR("");
     if (panel) modal.current?.showModal();
     else {
       modal.current?.close();
@@ -240,6 +252,31 @@ function App({
     }
   }
   const all = store?.rows || [];
+  const trash = store?.trash || [];
+  const visible = trashed ? trash : all;
+  async function moveRecord(r: Row) {
+    if (lock.current) return alert("Syncing. Try again in a moment.");
+    const action = trashed ? "restore" : "delete";
+    const label = r.match.toUpperCase() + " · Team " + r.num + " · " + r.owner;
+    const message = trashed
+      ? "Restore " + label + "? Conflicting reports will need lead review."
+      : "Move " +
+        label +
+        " to Trash? This removes it from averages, charts and exports.";
+    if (!confirm(message)) return;
+    lock.current = true;
+    setChanging(true);
+    try {
+      await changeState(r, action);
+      await reload();
+      showQR("");
+    } catch (e) {
+      alert(String(e));
+    } finally {
+      lock.current = false;
+      setChanging(false);
+    }
+  }
   const rows = filter(all, level, windowSize);
   const changed = (x: Row) => {
     const assigned = data.matches.find((m) => m.key === x.match)?.teams[
@@ -594,10 +631,35 @@ function App({
                 <button onClick={() => showQR("")}>Hide QR</button>
               </div>
             )}
-            {!all.some((r) => !profile || r.num === num) && (
-              <p>No reports yet for this event.</p>
+            <div className="seg record-tabs">
+              <button
+                className={!trashed ? "active" : ""}
+                aria-pressed={!trashed}
+                onClick={() => {
+                  showTrash(false);
+                  showQR("");
+                }}
+              >
+                Active ({all.filter((x) => !profile || x.num === num).length})
+              </button>
+              <button
+                className={trashed ? "active" : ""}
+                aria-pressed={trashed}
+                onClick={() => {
+                  showTrash(true);
+                  showQR("");
+                }}
+              >
+                Trash ({trash.filter((x) => !profile || x.num === num).length})
+              </button>
+            </div>
+            {session && !online && (
+              <p>Reconnect to delete or restore shared reports.</p>
             )}
-            {all
+            {!visible.some((r) => !profile || r.num === num) && (
+              <p>{trashed ? "Trash is empty." : "No active reports."}</p>
+            )}
+            {visible
               .filter((r) => !profile || r.num === num)
               .sort((a, b) => b.at - a.at)
               .map((r) => (
@@ -607,13 +669,15 @@ function App({
                   </strong>{" "}
                   <small>
                     v{r.rev}{" "}
-                    {r.superseded
-                      ? "Superseded"
-                      : !r.approved
-                        ? "Needs review"
-                        : changed(r)
-                          ? "Station changed"
-                          : ""}
+                    {trashed
+                      ? "Deleted by " + r.deletedBy
+                      : r.superseded
+                        ? "Superseded"
+                        : !r.approved
+                          ? "Needs review"
+                          : changed(r)
+                            ? "Station changed"
+                            : ""}
                   </small>
                   <p>
                     {r.pit
@@ -630,39 +694,58 @@ function App({
                   <small>{[r.start, r.end, ...r.flags].join(" · ")}</small>
                   <p>{r.notes}</p>
                   <div className="row">
-                    {(!session || r.owner === user.id) && !r.superseded && (
-                      <button onClick={() => edit(r)}>Edit</button>
+                    {!trashed && (
+                      <>
+                        {(!session || r.owner === user.id) && !r.superseded && (
+                          <button onClick={() => edit(r)}>Edit</button>
+                        )}
+                        <button
+                          onClick={async () => {
+                            try {
+                              showQR(
+                                await QR.toDataURL(JSON.stringify(r), {
+                                  width: 512,
+                                  errorCorrectionLevel: "L",
+                                }),
+                              );
+                              modal.current?.scrollTo(0, 0);
+                            } catch {
+                              alert(
+                                "Report too large for QR. Export CSV instead.",
+                              );
+                            }
+                          }}
+                        >
+                          QR
+                        </button>
+                        {!r.approved &&
+                          !r.superseded &&
+                          user.role === "lead" && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  await approve(r);
+                                  await send();
+                                  await reload();
+                                } catch (e) {
+                                  alert(String(e));
+                                }
+                              }}
+                            >
+                              Approve this report
+                            </button>
+                          )}
+                      </>
                     )}
-                    <button
-                      onClick={async () => {
-                        try {
-                          showQR(
-                            await QR.toDataURL(JSON.stringify(r), {
-                              width: 512,
-                              errorCorrectionLevel: "L",
-                            }),
-                          );
-                          modal.current?.scrollTo(0, 0);
-                        } catch {
-                          alert("Report too large for QR. Export CSV instead.");
-                        }
-                      }}
-                    >
-                      QR
-                    </button>
-                    {!r.approved && !r.superseded && user.role === "lead" && (
+                    {(!session ||
+                      user.role === "lead" ||
+                      (r.owner === user.id &&
+                        (!trashed || r.deletedBy === user.id))) && (
                       <button
-                        onClick={async () => {
-                          try {
-                            await approve(r);
-                            await send();
-                            await reload();
-                          } catch (e) {
-                            alert(String(e));
-                          }
-                        }}
+                        disabled={changing || (!!session && !online)}
+                        onClick={() => moveRecord(r)}
                       >
-                        Approve this report
+                        {trashed ? "Restore" : "Delete"}
                       </button>
                     )}
                   </div>

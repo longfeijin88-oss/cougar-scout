@@ -379,3 +379,6 @@ dialog::backdrop {
 .team-access select {
   width: 100%;
 }
+.record-tabs {
+  margin-block: 16px;
+}

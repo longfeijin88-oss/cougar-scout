@@ -118,7 +118,7 @@ export async function sync(db, event, user, rows) {
       rejected.push(raw?.id);
       continue;
     }
-    const { approved, superseded, ...r } = raw;
+    const { approved, superseded, deletedBy, deletedAt, ...r } = raw;
     const old = (await db.query("SELECT body FROM reports WHERE id=$1", [r.id]))
       .rows[0]?.body;
     if (old) {
@@ -139,6 +139,13 @@ export async function sync(db, event, user, rows) {
           ])
         ).rows[0]?.body;
         if (!isDeepStrictEqual(prev, r)) rejected.push(r.id);
+        continue;
+      }
+      if (
+        (await db.query("SELECT id FROM report_trash WHERE id=$1", [r.id])).rows
+          .length
+      ) {
+        rejected.push(r.id);
         continue;
       }
       await db.query("UPDATE reports SET body=$2 WHERE id=$1", [r.id, r]);
@@ -164,15 +171,24 @@ export async function sync(db, event, user, rows) {
     ]);
   }
   const result = await db.query(
-    "SELECT body,status FROM reports WHERE event=$1",
+    "SELECT body,status,actor,removed_at FROM reports LEFT JOIN report_trash USING(id) WHERE event=$1",
     [event],
   );
   return {
-    rows: result.rows.map(({ body, status }) => ({
-      ...body,
-      approved: status === "approved",
-      superseded: status === "superseded",
-    })),
+    trash: result.rows
+      .filter((x) => x.actor)
+      .map(({ body, actor, removed_at }) => ({
+        ...body,
+        deletedBy: actor,
+        deletedAt: removed_at,
+      })),
+    rows: result.rows
+      .filter((x) => !x.actor)
+      .map(({ body, status }) => ({
+        ...body,
+        approved: status === "approved",
+        superseded: status === "superseded",
+      })),
     rejected,
   };
 }
@@ -356,6 +372,68 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
       throw error(400, "Invalid payload.");
     res.json(await transaction(pool, (db) => sync(db, event, req.user, rows)));
   });
+  app.post("/api/report-state", async (req, res) => {
+    const { event, id, rev, action } = req.body || {};
+    if (
+      !validEvent(event) ||
+      typeof id !== "string" ||
+      !Number.isSafeInteger(rev) ||
+      !["delete", "restore"].includes(action)
+    )
+      throw error(400, "Invalid record action.");
+    const result = await transaction(pool, async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
+      const row = (
+        await db.query(
+          "SELECT owner,robot,match_key,body,status,actor,previous_status FROM reports LEFT JOIN report_trash USING(id) WHERE event=$1 AND id=$2",
+          [event, id],
+        )
+      ).rows[0];
+      if (!row) throw error(404, "Unknown record. Sync and retry.");
+      if (
+        req.user.role !== "lead" &&
+        (row.owner !== req.user.id || (row.actor && row.actor !== req.user.id))
+      )
+        throw error(
+          403,
+          "Only the owner or a lead can change this record. Lead deletions require lead restoration.",
+        );
+      if (row.body.rev !== rev)
+        throw error(
+          409,
+          "Report changed. Sync and review the new version first.",
+        );
+      if (action === "delete" && !row.actor) {
+        await db.query(
+          "INSERT INTO report_trash(id,actor,previous_status) VALUES($1,$2,$3)",
+          [id, req.user.id, row.status],
+        );
+        await db.query("UPDATE reports SET status='superseded' WHERE id=$1", [
+          id,
+        ]);
+      } else if (action === "restore" && row.actor) {
+        const others = await db.query(
+          "SELECT id FROM reports WHERE event=$1 AND robot=$2 AND match_key=$3 AND id<>$4 AND status!='superseded'",
+          [event, row.robot, row.match_key, id],
+        );
+        let status = row.previous_status;
+        if (others.rows.length && status !== "superseded") {
+          await db.query(
+            "UPDATE reports SET status='pending' WHERE event=$1 AND robot=$2 AND match_key=$3 AND status='approved'",
+            [event, row.robot, row.match_key],
+          );
+          status = "pending";
+        }
+        await db.query("UPDATE reports SET status=$2 WHERE id=$1", [
+          id,
+          status,
+        ]);
+        await db.query("DELETE FROM report_trash WHERE id=$1", [id]);
+      }
+      return sync(db, event, req.user, []);
+    });
+    res.json(result);
+  });
   app.post("/api/approve", async (req, res) => {
     const { event, id } = req.body || {};
     if (req.user.role !== "lead") throw error(403, "Lead role required.");
@@ -365,7 +443,7 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
       await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
       const row = (
         await db.query(
-          "SELECT robot,match_key FROM reports WHERE event=$1 AND id=$2",
+          "SELECT robot,match_key FROM reports WHERE event=$1 AND id=$2 AND NOT EXISTS (SELECT 1 FROM report_trash WHERE id=$2)",
           [event, id],
         )
       ).rows[0];

@@ -37,3 +37,9 @@ Run npm ci, npm run build, then npm start. The production build generates the of
 Season-specific endgame labels, optional actions and scoring rules live in Scout.tsx. Match IDs such as sf2m1 keep their set number and combine with the event key for TBA links. Filtered statistics use resolved reports only, with one entry per match and robot. Box plots use linear interpolation at (n−1)p and 1.5 IQR whiskers. Student t intervals estimate a mean and cannot predict a single match.
 
 Powered by [The Blue Alliance](https://www.thebluealliance.com).
+
+## Delete or restore a report
+
+Open Records or a team profile, select Delete and confirm the team and match. Trash keeps the original report and its revision history. Deleted reports are excluded from active exports and performance calculations. Open Trash and select Restore to recover one.
+
+Shared accounts must be online and the report must be synced. Leads can manage all reports. Other users can delete their own reports and undo their own deletions. Only a lead can undo a lead deletion. In single-device mode, these actions work offline for all local records. If a restored report competes with another for the same robot and match, a lead must resolve the conflict before either counts.

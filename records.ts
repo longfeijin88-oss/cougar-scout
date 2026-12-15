@@ -1,8 +1,12 @@
 import { get, update } from "idb-keyval";
 import type { Report } from "./model";
 import { session, api } from "./plans.ts";
-export type Row = Report & { superseded?: boolean };
-type Store = { rows: Row[]; queue: Row[]; history: Row[] };
+export type Row = Report & {
+  superseded?: boolean;
+  deletedBy?: string;
+  deletedAt?: string;
+};
+type Store = { trash?: Row[]; rows: Row[]; queue: Row[]; history: Row[] };
 const blank = (): Store => ({ rows: [], queue: [], history: [] });
 const key = (event: string) =>
   "623-" + (session?.user.id || "local") + "-" + event;
@@ -10,6 +14,8 @@ export const load = async (event: string): Promise<Store> =>
   (await get(key(event))) || blank();
 const group = (a: Report, b: Report) => a.match === b.match && a.num === b.num;
 export function merge(s: Store, r: Row, shared: boolean) {
+  if (s.trash?.some((x) => x.id === r.id))
+    throw Error("Report is in Trash. Restore it first.");
   const old = s.rows.find((x) => x.id === r.id);
   if (old && old.rev >= r.rev) return s;
   if (old && (old.owner !== r.owner || !group(old, r)))
@@ -19,6 +25,7 @@ export function merge(s: Store, r: Row, shared: boolean) {
   if (conflict) for (const x of rows) if (group(x, r)) x.approved = false;
   rows.push({ ...r, approved: !conflict, superseded: false });
   return {
+    ...s,
     rows,
     queue: shared ? [...s.queue, r] : [],
     history: [...s.history, r],
@@ -41,6 +48,54 @@ export async function approve(r: Row) {
     ),
   }));
 }
+export function localState(
+  s: Store,
+  r: Row,
+  action: "delete" | "restore",
+): Store {
+  const trash = s.trash || [];
+  const item = (action === "delete" ? s.rows : trash).find(
+    (x) => x.id === r.id,
+  );
+  if (!item || item.rev !== r.rev)
+    throw Error("Record changed. Reopen Records.");
+  if (action === "delete")
+    return {
+      ...s,
+      rows: s.rows.filter((x) => x.id !== r.id),
+      trash: [
+        ...trash,
+        { ...item, deletedBy: "Local", deletedAt: new Date().toISOString() },
+      ],
+    };
+  const { deletedBy, deletedAt, ...restored } = item;
+  const conflict =
+    !restored.superseded && s.rows.some((x) => group(x, r) && !x.superseded);
+  const rows = s.rows.map((x) =>
+    conflict && group(x, r) ? { ...x, approved: false } : x,
+  );
+  return {
+    ...s,
+    trash: trash.filter((x) => x.id !== r.id),
+    rows: [...rows, { ...restored, approved: !conflict && restored.approved }],
+  };
+}
+export async function changeState(r: Row, action: "delete" | "restore") {
+  if (!session)
+    return update<Store>(key(r.event), (s) =>
+      localState(s || blank(), r, action),
+    );
+  if (!navigator.onLine) throw Error("Reconnect to change shared records.");
+  if ((await load(r.event)).queue.some((x) => x.id === r.id))
+    throw Error("Sync this report before deleting it.");
+  const result = await api("report-state", {
+    event: r.event,
+    id: r.id,
+    rev: r.rev,
+    action,
+  });
+  await reconcile(r.event, [], result);
+}
 export async function sync(event: string) {
   const snapshot = await load(event);
   const sent = snapshot.queue.slice(0, 50);
@@ -48,16 +103,25 @@ export async function sync(event: string) {
     event,
     rows: sent,
   });
+  await reconcile(event, sent, result);
+}
+async function reconcile(
+  event: string,
+  sent: Row[],
+  result: { rows: Row[]; trash?: Row[]; rejected: string[] },
+) {
+  const trash = result.trash || [];
   await update<Store>(key(event), (current) => {
     const s = current || blank();
     const queue = s.queue.filter(
       (r) =>
+        !trash.some((x) => x.id === r.id) &&
         !sent.some(
           (x) =>
             x.id === r.id && x.rev === r.rev && !result.rejected.includes(x.id),
         ),
     );
-    const remote = { ...s, rows: result.rows, queue };
+    const remote = { ...s, trash, rows: result.rows, queue };
     for (const r of queue) {
       remote.rows = remote.rows.filter((x) => x.id !== r.id);
       const conflict = remote.rows.some((x) => group(r, x) && !x.superseded);

@@ -131,6 +131,36 @@ test(
       (await sync([r2], lead)).rows.filter((r) => r.approved).length,
       1,
     );
+    const move = (action, token, id = "1", rev = 2, scope = event) =>
+      call("report-state", { action, event: scope, id, rev }, token);
+    assert.equal((await move("delete", strategist)).code, 403);
+    assert.equal((await move("delete", scout, "1", 1)).code, 409);
+    assert.equal((await move("delete", lead, "1", 2, "other")).code, 404);
+    assert.equal((await move("delete", scout)).trash.length, 1);
+    assert.equal((await move("delete", scout)).trash.length, 1);
+    assert.equal((await call("approve", { event, id: "1" }, lead)).code, 404);
+    assert.equal(
+      (await sync([r])).rows.some((x) => x.id === "1"),
+      false,
+    );
+    assert.deepEqual((await sync([{ ...r, rev: 3 }])).rejected, ["1"]);
+    assert.equal(
+      (await move("restore", scout)).rows.find((x) => x.id === "1").approved,
+      true,
+    );
+    assert.equal((await move("delete", lead)).code, 200);
+    assert.equal((await move("restore", scout)).code, 403);
+    const replacement = { ...r, id: "replacement" };
+    assert.equal(
+      (await sync([replacement])).rows.find((x) => x.id === "replacement")
+        .approved,
+      true,
+    );
+    const restored = await move("restore", lead);
+    assert.equal(restored.trash.length, 0);
+    assert.equal(restored.rows.filter((x) => x.approved).length, 0);
+    assert.equal((await call("approve", { event, id: "1" }, lead)).code, 200);
+    assert.equal((await sync([])).rows.filter((x) => x.approved).length, 1);
     const path = "plan/" + event + "/picklist";
     assert.equal((await call(path, { value: "623" }, scout, "PUT")).code, 403);
     assert.equal(

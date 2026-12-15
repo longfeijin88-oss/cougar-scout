@@ -69,13 +69,11 @@ try {
   await p.getByRole("button", { name: /Records/ }).click();
   await button("QR").first().click();
   const src = await p.getByAltText("Report QR").getAttribute("src");
-  await p
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "qr.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(src.split(",")[1], "base64"),
-    });
+  await p.locator("input[type=file]").setInputFiles({
+    name: "qr.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(src.split(",")[1], "base64"),
+  });
   await p.waitForTimeout(500);
   assert(
     dialogs.some((s) => s.startsWith("Import ")),
@@ -83,6 +81,17 @@ try {
   );
   assert.equal(await p.locator(".record").count(), 2);
   await click("Close");
+  await p.getByRole("button", { name: /Records/ }).click();
+  await button("Delete").first().click();
+  await button("Trash (1)").waitFor();
+  await p.reload();
+  await p.getByRole("button", { name: /Records/ }).click();
+  await click("Trash (1)");
+  await click("Restore");
+  await button("Active (2)").waitFor();
+  await click("Close");
+  await click("Team Averages");
+  assert((await p.locator("main").innerText()).includes("55.0"));
   await ctx.setOffline(false);
   await click("Matches");
   await fit();
