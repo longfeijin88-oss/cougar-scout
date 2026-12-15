@@ -1,0 +1,50 @@
+export type Team = { num: string; name: string };
+export type Match = {
+  key: string;
+  teams: string[];
+  time?: number;
+  predicted_time?: number;
+  actual_time?: number;
+  red?: number;
+  blue?: number;
+};
+export type EventData = {
+  teams: Team[];
+  matches: Match[];
+  zone: string;
+  updated?: number;
+};
+export type Report = {
+  id: string;
+  rev: number;
+  at: number;
+  owner: string;
+  event: string;
+  match: string;
+  station: string;
+  num: string;
+  name: string;
+  auto: number | null;
+  tele: number | null;
+  speed: number | null;
+  accuracy: number | null;
+  defense: number | null;
+  driver: number | null;
+  flags: string[];
+  start: string;
+  end: string;
+  notes: string;
+  pit?: string[];
+  approved?: boolean;
+};
+export type User = { id: string; role: "lead" | "scout" | "strategist" };
+export const stations = ["R1", "R2", "R3", "B1", "B2", "B3"];
+export type Common = {
+  event: string;
+  data: EventData;
+  user: User;
+  rows: Report[];
+  profile: (num: string) => void;
+  compare: (nums: string[]) => void;
+  scout: (match: string, station: string, num: string) => void;
+};

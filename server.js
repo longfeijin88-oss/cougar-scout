@@ -1,0 +1,402 @@
+import express from "express";
+import pg from "pg";
+import dotenv from "dotenv";
+import { readFileSync } from "node:fs";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify, isDeepStrictEqual } from "node:util";
+import { pathToFileURL } from "node:url";
+
+const derive = promisify(scrypt);
+const secret = () => randomBytes(32).toString("hex");
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const validEvent = (key) =>
+  typeof key === "string" && /^[\w-]{1,60}$/.test(key);
+const error = (status, message) =>
+  Object.assign(new Error(message), { status });
+export const migration = readFileSync(
+  new URL("./migrations/001.sql", import.meta.url),
+  "utf8",
+);
+
+async function transaction(pool, work) {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const result = await work(db);
+    await db.query("COMMIT");
+    return result;
+  } catch (e) {
+    await db.query("ROLLBACK");
+    throw e;
+  } finally {
+    db.release();
+  }
+}
+
+export async function provision(pool, id, role, password) {
+  if (
+    !pool ||
+    !/^[\w.-]{1,40}$/.test(id || "") ||
+    !["lead", "scout", "strategist"].includes(role) ||
+    !password ||
+    password.length < 12 ||
+    password.length > 256
+  )
+    throw Error(
+      "Set DATABASE_URL, COUGAR_PASSWORD (12–256 characters), username and role.",
+    );
+  const salt = secret();
+  const digest = (await derive(password, salt, 64)).toString("hex");
+  await transaction(pool, async (db) => {
+    await db.query(
+      "INSERT INTO scouts VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET role=$2,salt=$3,digest=$4",
+      [id, role, salt, digest],
+    );
+    await db.query("DELETE FROM sessions WHERE owner=$1", [id]);
+  });
+}
+
+function valid(r, event, user) {
+  const str = (s, max = 2000) =>
+    typeof s === "string" && s.length <= max && !s.includes("\0");
+  const list = (a) =>
+    Array.isArray(a) && a.length <= 20 && a.every((s) => str(s));
+  return (
+    r &&
+    r.event === event &&
+    r.owner === user.id &&
+    str(r.id, 100) &&
+    /^[\w-]+$/.test(r.id) &&
+    Number.isSafeInteger(r.rev) &&
+    r.rev >= 1 &&
+    r.rev < 2147483647 &&
+    Number.isSafeInteger(r.at) &&
+    str(r.num, 6) &&
+    /^[1-9]\d*$/.test(r.num) &&
+    str(r.match, 40) &&
+    /^[a-z0-9_-]+$/.test(r.match) &&
+    (r.match === "pit" ? list(r.pit) : /^[RB][123]$/.test(r.station)) &&
+    [r.start, r.end, r.name, r.notes].every((s) => str(s)) &&
+    list(r.flags) &&
+    [r.auto, r.tele].every(
+      (n) => n === null || (Number.isSafeInteger(n) && n >= 0),
+    ) &&
+    [r.speed, r.accuracy, r.driver, r.defense].every(
+      (n) => n === null || (Number.isInteger(n) && n >= 1 && n <= 10),
+    )
+  );
+}
+
+// Serialize writers per event. A replay never reopens a resolved conflict.
+export async function sync(db, event, user, rows) {
+  const rejected = [];
+  if (rows.length)
+    await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
+  for (const raw of rows) {
+    if (!valid(raw, event, user)) {
+      rejected.push(raw?.id);
+      continue;
+    }
+    const { approved, superseded, ...r } = raw;
+    const old = (await db.query("SELECT body FROM reports WHERE id=$1", [r.id]))
+      .rows[0]?.body;
+    if (old) {
+      if (
+        old.owner !== r.owner ||
+        old.event !== event ||
+        old.num !== r.num ||
+        old.match !== r.match
+      ) {
+        rejected.push(r.id);
+        continue;
+      }
+      if (old.rev >= r.rev) {
+        const prev = (
+          await db.query("SELECT body FROM revisions WHERE id=$1 AND rev=$2", [
+            r.id,
+            r.rev,
+          ])
+        ).rows[0]?.body;
+        if (!isDeepStrictEqual(prev, r)) rejected.push(r.id);
+        continue;
+      }
+      await db.query("UPDATE reports SET body=$2 WHERE id=$1", [r.id, r]);
+    } else {
+      const others = await db.query(
+        "UPDATE reports SET status='pending' WHERE event=$1 AND robot=$2 AND match_key=$3 AND status!='superseded' RETURNING id",
+        [event, r.num, r.match],
+      );
+      await db.query("INSERT INTO reports VALUES($1,$2,$3,$4,$5,$6,$7)", [
+        r.id,
+        event,
+        r.num,
+        r.match,
+        r.owner,
+        r,
+        others.rows.length ? "pending" : "approved",
+      ]);
+    }
+    await db.query("INSERT INTO revisions(id,rev,body) VALUES($1,$2,$3)", [
+      r.id,
+      r.rev,
+      r,
+    ]);
+  }
+  const result = await db.query(
+    "SELECT body,status FROM reports WHERE event=$1",
+    [event],
+  );
+  return {
+    rows: result.rows.map(({ body, status }) => ({
+      ...body,
+      approved: status === "approved",
+      superseded: status === "superseded",
+    })),
+    rejected,
+  };
+}
+
+export function proxy(key, fetchFn = fetch) {
+  const cache = new Map();
+  return async (path) => {
+    if (!key)
+      throw error(503, "Set TBA_AUTH_KEY on the server to download events.");
+    const old = cache.get(path);
+    if (old?.until > Date.now()) return old.value;
+    const headers = { "X-TBA-Auth-Key": key };
+    if (old?.etag) headers["If-None-Match"] = old.etag;
+    const res = await fetchFn("https://www.thebluealliance.com/api/v3" + path, {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok && !(res.status === 304 && old))
+      throw error(
+        502,
+        "The Blue Alliance returned " +
+          res.status +
+          ". Check the event and server key.",
+      );
+    const value = res.status === 304 ? old.value : await res.json();
+    const cc =
+      res.headers.get("cache-control") ?? (res.status === 304 ? old.cc : "");
+    const ttl = /no-cache/i.test(cc)
+      ? 0
+      : Number(cc.match(/max-age=(\d+)/i)?.[1] || 0);
+    const until =
+      Date.now() + 1000 * (ttl - Number(res.headers.get("age") || 0));
+    cache.delete(path);
+    if (cache.size >= 250) cache.delete(cache.keys().next().value);
+    if (!/no-store/i.test(cc))
+      cache.set(path, {
+        value,
+        until,
+        cc,
+        etag: res.headers.get("etag") ?? (res.status === 304 ? old.etag : null),
+      });
+    return value;
+  };
+}
+
+export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
+  const app = express(),
+    attempts = new Map(),
+    shared = !!pool;
+  app.disable("x-powered-by");
+  app.use(
+    "/api",
+    (req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      next();
+    },
+    express.json({ limit: "2mb" }),
+  );
+  app.get("/api/config", (req, res) => res.json({ shared }));
+  app.post("/api/login", async (req, res) => {
+    const { id, password } = req.body || {};
+    if (
+      !shared ||
+      typeof id !== "string" ||
+      typeof password !== "string" ||
+      password.length > 256
+    )
+      throw error(400, "Invalid sign-in.");
+    const now = Date.now();
+    for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+    const bucket = attempts.get(req.ip) || { until: now + 60000, count: 0 };
+    attempts.set(req.ip, bucket);
+    if (++bucket.count > 30) throw error(429, "Retry in one minute.");
+    const account = (await pool.query("SELECT * FROM scouts WHERE id=$1", [id]))
+      .rows[0];
+    const check = await derive(password, account?.salt || secret(), 64);
+    if (!account || !timingSafeEqual(check, Buffer.from(account.digest, "hex")))
+      throw error(401, "Invalid credentials.");
+    const token = secret();
+    await pool.query("INSERT INTO sessions(token_hash,owner) VALUES($1,$2)", [
+      hash(token),
+      id,
+    ]);
+    res.json({ token, user: { id, role: account.role } });
+  });
+  app.use("/api", async (req, res, next) => {
+    if (!shared) {
+      if (req.method === "GET" && req.path.startsWith("/event")) return next();
+      throw error(503, "Shared database disabled.");
+    }
+    const token = req.get("Authorization")?.match(/^Bearer (\w+)$/)?.[1];
+    const user =
+      token &&
+      (
+        await pool.query(
+          "SELECT id,role FROM sessions JOIN scouts ON owner=id WHERE token_hash=$1 AND expires>now()",
+          [hash(token)],
+        )
+      ).rows[0];
+    if (!user) throw error(401, "Sign in again.");
+    req.user = user;
+    next();
+  });
+  app.get("/api/events/:year", async (req, res) => {
+    if (!/^\d{4}$/.test(req.params.year)) throw error(400, "Invalid year.");
+    const events = await tba("/team/frc623/events/" + req.params.year);
+    res.json(
+      events.map((e) => ({ key: e.key, name: e.name, zone: e.timezone })),
+    );
+  });
+  app.get("/api/event/:key", async (req, res) => {
+    const key = req.params.key;
+    if (!validEvent(key)) throw error(400, "Invalid event.");
+    const path = "/event/" + key;
+    const [info, teams, matches] = await Promise.all([
+      tba(path),
+      tba(path + "/teams/simple"),
+      tba(path + "/matches"),
+    ]);
+    res.json({
+      zone: info.timezone || "UTC",
+      updated: Date.now(),
+      teams: teams.map((t) => ({
+        num: String(t.team_number),
+        name: t.nickname || "",
+      })),
+      matches: matches.map(
+        ({
+          key: k,
+          time,
+          predicted_time,
+          actual_time,
+          alliances: { red, blue },
+        }) => ({
+          key: k.slice(key.length + 1),
+          time,
+          predicted_time,
+          actual_time,
+          red: red.score,
+          blue: blue.score,
+          teams: [...red.team_keys, ...blue.team_keys].map((t) =>
+            t.replace(/^frc/, ""),
+          ),
+        }),
+      ),
+    });
+  });
+  app.post("/api/sync", async (req, res) => {
+    const { event, rows } = req.body || {};
+    if (!validEvent(event) || !Array.isArray(rows))
+      throw error(400, "Invalid payload.");
+    res.json(await transaction(pool, (db) => sync(db, event, req.user, rows)));
+  });
+  app.post("/api/approve", async (req, res) => {
+    const { event, id } = req.body || {};
+    if (req.user.role !== "lead") throw error(403, "Lead role required.");
+    if (!validEvent(event) || typeof id !== "string")
+      throw error(400, "Invalid selection.");
+    await transaction(pool, async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
+      const row = (
+        await db.query(
+          "SELECT robot,match_key FROM reports WHERE event=$1 AND id=$2",
+          [event, id],
+        )
+      ).rows[0];
+      if (!row) throw error(404, "Unknown record.");
+      await db.query(
+        "UPDATE reports SET status='superseded' WHERE event=$1 AND robot=$2 AND match_key=$3",
+        [event, row.robot, row.match_key],
+      );
+      await db.query("UPDATE reports SET status='approved' WHERE id=$1", [id]);
+      await db.query("INSERT INTO decisions(id,reviewer) VALUES($1,$2)", [
+        id,
+        req.user.id,
+      ]);
+    });
+    res.json({ ok: true });
+  });
+  app.all("/api/plan/:event/:key", async (req, res) => {
+    const { event, key } = req.params;
+    if (!validEvent(event) || key.length > 200)
+      throw error(400, "Invalid plan.");
+    const assignment = key.startsWith("assignment-");
+    const privileged =
+      req.user.role === "lead" ||
+      (!assignment && req.user.role === "strategist");
+    if (!privileged && !(assignment && req.method === "GET"))
+      throw error(403, "Permission denied.");
+    const args = [event, assignment ? "assignment" : "strategy", key];
+    if (req.method === "GET") {
+      const data = await pool.query(
+        "SELECT body FROM planning WHERE event=$1 AND kind=$2 AND item=$3",
+        args,
+      );
+      return res.json(data.rows[0]?.body || { value: null });
+    }
+    if (req.method !== "PUT" || typeof req.body?.value !== "string")
+      throw error(400, "Invalid plan.");
+    await pool.query(
+      "INSERT INTO planning VALUES($1,$2,$3,$4,$5) ON CONFLICT(event,kind,item) DO UPDATE SET body=$4,updated_by=$5",
+      [...args, { value: req.body.value }, req.user.id],
+    );
+    res.json({ ok: true });
+  });
+  app.use(express.static("dist", { dotfiles: "deny" }));
+  app.use((e, req, res, next) => {
+    const code = e.status || 500;
+    res
+      .status(code)
+      .json({
+        error:
+          code === 500
+            ? "Server unavailable. Retry later."
+            : e.type
+              ? "Invalid request body."
+              : e.message,
+      });
+  });
+  return app;
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  dotenv.config({ quiet: true });
+  const pool = process.env.DATABASE_URL
+    ? new pg.Pool({ connectionString: process.env.DATABASE_URL })
+    : null;
+  if (pool) await pool.query(migration);
+  if (process.argv[2] === "user") {
+    await provision(
+      pool,
+      process.argv[3],
+      process.argv[4],
+      process.env.COUGAR_PASSWORD,
+    );
+    await pool.end();
+  } else {
+    const host = process.env.HOST || "127.0.0.1",
+      port = Number(process.env.PORT || 3000);
+    makeApp(pool).listen(port, host, () =>
+      console.log("Cougar Scout listening on " + host + ":" + port),
+    );
+  }
+}

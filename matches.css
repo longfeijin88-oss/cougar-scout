@@ -1,0 +1,160 @@
+.match-list,
+.match-add,
+.match-game {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.match-list a,
+.match-list summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: #68152f;
+  font-weight: 700;
+  cursor: pointer;
+}
+.match-list summary {
+  display: list-item;
+  line-height: 48px;
+}
+.match-list textarea {
+  width: 100%;
+}
+.match-add > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.match-add input {
+  width: 100%;
+  min-width: 0;
+}
+.match-filters.seg {
+  display: flex;
+  flex-wrap: wrap;
+}
+.match-filters button {
+  flex: auto;
+}
+.match-code {
+  font-size: 1.45rem;
+  text-decoration: none;
+  letter-spacing: -0.03em;
+}
+.match-alliances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.match-alliances > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #ded9d3;
+}
+.match-red {
+  --side: #a72030;
+}
+.match-blue {
+  --side: #174e96;
+}
+.match-label {
+  background: var(--side);
+  grid-column: 1/-1;
+  color: white;
+  font-size: 0.88rem;
+  font-weight: bold;
+  padding: 10px;
+}
+.match-team {
+  display: flex;
+  flex-flow: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 7px;
+  background: white;
+  box-shadow: 0 0 0 1px #eee5dd;
+  min-width: 0;
+}
+.match-team.match-home {
+  background: #ffefc5;
+}
+.match-team .match-profile {
+  color: #211c20;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font-size: 1.35rem;
+  padding: 2px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.match-profile small {
+  color: var(--side);
+  font-size: 0.8rem;
+  letter-spacing: 0;
+}
+.match-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 0.85rem;
+}
+.match-team > small {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  padding-bottom: 6px;
+}
+.match-team > div:last-child {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+}
+.match-team > div button {
+  flex: 1;
+  padding: 4px;
+  font-size: 0.88rem;
+}
+.match-team a {
+  min-width: 48px;
+  justify-content: center;
+  text-decoration: none;
+  font-size: 1.3rem;
+}
+.match-game .row button {
+  flex: auto;
+}
+@media (max-width: 1100px) {
+  .match-alliances > div {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 52px repeat(3, 1fr);
+  }
+  .match-label {
+    display: flex;
+    align-items: center;
+    padding: 6px;
+  }
+  .match-team {
+    padding: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .match-list .match-game {
+    padding: 8px;
+  }
+  .match-alliances {
+    gap: 4px;
+  }
+  .match-team > div button {
+    padding: 1px;
+    font-size: 0.8rem;
+  }
+  .match-team a {
+    min-width: 48px;
+  }
+  .match-add input {
+    padding: 6px;
+  }
+}
