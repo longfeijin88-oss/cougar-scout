@@ -2,6 +2,18 @@
 
 Offline scouting and match planning for Oakton Cougar Robotics. The four tabs share a season and event. Choose the event and your scout ID from the top-left settings button.
 
+## Test the shared app
+
+[Deploy to Render](https://render.com/deploy?repo=https://github.com/longfeijin88-oss/cougar-scout)
+
+The included blueprint requests a free web service and a free PostgreSQL database in Virginia. Review the plan before approving. [Free Render databases expire after 30 days](https://render.com/docs/free). Use a durable database for competition and keep backups.
+
+1. Set FIRST_LEAD_PASSWORD to a new unique password of 12–256 characters and TBA_AUTH_KEY to a fresh Blue Alliance Read API key. Enter both privately in the host's settings.
+2. When the service is ready, visit its HTTPS URL and sign in as **lead**. Open the event settings button at the top left and select **Add a teammate**. Give each person a distinct ID and password.
+3. On a second device, sign in as the scout. Select the same event on both devices. Save a test report offline, reconnect and wait for Synced. Verify the lead's Team Averages before collecting real data.
+
+The initial password only creates an account on an empty database. Remove FIRST_LEAD_PASSWORD from the service after setup. Later password changes require the account command in [SERVER.md](SERVER.md).
+
 ## Windows quick start
 
 Extract the entire ZIP. Install Node.js 24 and double-click **Start-Cougar.cmd**. Allow npm to finish, then open http://127.0.0.1:3000. Keep the terminal open while you use the local server. The first installation needs internet access.

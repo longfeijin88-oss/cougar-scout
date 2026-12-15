@@ -33,9 +33,11 @@ async function transaction(pool, work) {
   }
 }
 
-export async function provision(pool, id, role, password) {
+export async function provision(pool, id, role, password, createOnly = false) {
   if (
     !pool ||
+    typeof id !== "string" ||
+    typeof password !== "string" ||
     !/^[\w.-]{1,40}$/.test(id || "") ||
     !["lead", "scout", "strategist"].includes(role) ||
     !password ||
@@ -48,12 +50,31 @@ export async function provision(pool, id, role, password) {
   const salt = secret();
   const digest = (await derive(password, salt, 64)).toString("hex");
   await transaction(pool, async (db) => {
+    if (createOnly) {
+      const inserted = await db.query(
+        "INSERT INTO scouts VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING RETURNING id",
+        [id, role, salt, digest],
+      );
+      if (!inserted.rows.length)
+        throw error(409, "That scout ID is already in use.");
+      return;
+    }
     await db.query(
       "INSERT INTO scouts VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET role=$2,salt=$3,digest=$4",
       [id, role, salt, digest],
     );
     await db.query("DELETE FROM sessions WHERE owner=$1", [id]);
   });
+}
+
+export async function firstLead(pool, password) {
+  if (!password) return;
+  if ((await pool.query("SELECT id FROM scouts LIMIT 1")).rows.length) return;
+  try {
+    await provision(pool, "lead", "lead", password, true);
+  } catch (e) {
+    if (e.status !== 409) throw e;
+  }
 }
 
 function valid(r, event, user) {
@@ -211,6 +232,10 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
     },
     express.json({ limit: "2mb" }),
   );
+  app.get("/healthz", async (req, res) => {
+    if (shared) await pool.query("SELECT 1");
+    res.json({ ok: true });
+  });
   app.get("/api/config", (req, res) => res.json({ shared }));
   app.post("/api/login", async (req, res) => {
     const { id, password } = req.body || {};
@@ -255,6 +280,31 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
     if (!user) throw error(401, "Sign in again.");
     req.user = user;
     next();
+  });
+  app.post("/api/logout", async (req, res) => {
+    await pool.query("DELETE FROM sessions WHERE token_hash=$1", [
+      hash(req.get("Authorization").slice(7)),
+    ]);
+    res.json({ ok: true });
+  });
+  app.post("/api/members", async (req, res) => {
+    if (req.user.role !== "lead")
+      throw error(403, "Only leads can create accounts.");
+    const { id, role, password } = req.body || {};
+    if (
+      typeof id !== "string" ||
+      !/^[a-zA-Z0-9_.-]{1,40}$/.test(id) ||
+      !["scout", "strategist"].includes(role) ||
+      typeof password !== "string" ||
+      password.length < 12 ||
+      password.length > 256
+    )
+      throw error(
+        400,
+        "Choose a valid ID, a scout or strategist role, and a password of 12 to 256 characters.",
+      );
+    await provision(pool, id, role, password, true);
+    res.status(201).json({ id, role });
   });
   app.get("/api/events/:year", async (req, res) => {
     if (!/^\d{4}$/.test(req.params.year)) throw error(400, "Invalid year.");
@@ -361,16 +411,14 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
   app.use(express.static("dist", { dotfiles: "deny" }));
   app.use((e, req, res, next) => {
     const code = e.status || 500;
-    res
-      .status(code)
-      .json({
-        error:
-          code === 500
-            ? "Server unavailable. Retry later."
-            : e.type
-              ? "Invalid request body."
-              : e.message,
-      });
+    res.status(code).json({
+      error:
+        code === 500
+          ? "Server unavailable. Retry later."
+          : e.type
+            ? "Invalid request body."
+            : e.message,
+    });
   });
   return app;
 }
@@ -383,7 +431,28 @@ if (
   const pool = process.env.DATABASE_URL
     ? new pg.Pool({ connectionString: process.env.DATABASE_URL })
     : null;
-  if (pool) await pool.query(migration);
+  if (
+    !pool &&
+    (process.env.REQUIRE_SHARED === "true" ||
+      !["localhost", "127.0.0.1", "::1"].includes(
+        process.env.HOST || "127.0.0.1",
+      ))
+  )
+    throw Error(
+      "A shared server requires DATABASE_URL. Use 127.0.0.1 for local mode.",
+    );
+  if (pool) {
+    await pool.query(migration);
+    if (process.argv[2] !== "user") {
+      await firstLead(pool, process.env.FIRST_LEAD_PASSWORD);
+      if (
+        process.env.REQUIRE_SHARED === "true" &&
+        !(await pool.query("SELECT id FROM scouts WHERE role='lead' LIMIT 1"))
+          .rows.length
+      )
+        throw Error("Create a lead or set FIRST_LEAD_PASSWORD before launch.");
+    }
+  }
   if (process.argv[2] === "user") {
     await provision(
       pool,

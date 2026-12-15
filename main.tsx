@@ -19,6 +19,7 @@ import { api, session, usePlan, flushPlans } from "./plans";
 import { load, saveRecord, sync, approve, filter, type Row } from "./records";
 import { stations, type User, type Report, type EventData } from "./model";
 import { readQR, csv } from "./transfer";
+import TeamAccess from "./TeamAccess";
 import Scout from "./Scout";
 import Matches from "./Matches";
 import { Averages, Compare } from "./Analytics";
@@ -153,6 +154,7 @@ function App({
   const [store, storeTo] = state<Awaited<ReturnType<typeof load>>>(),
     [data, replace] = state(empty),
     [initial, init] = state<Partial<Report>>();
+  const [checked, check] = state(false);
   const [online, connect] = state(navigator.onLine),
     [err, warn] = state(""),
     [syncErr, failure] = state(""),
@@ -166,6 +168,7 @@ function App({
     try {
       await sync(event);
       await flushPlans();
+      check(true);
       failure("");
     } catch (ex) {
       failure(String(ex));
@@ -335,7 +338,11 @@ function App({
                 : session
                   ? syncErr
                     ? "Sync failed"
-                    : "Synced"
+                    : !online
+                      ? "Saved"
+                      : checked
+                        ? "Synced"
+                        : "Checking…"
                   : "Local only"}
           </button>
         </header>
@@ -486,14 +493,7 @@ function App({
             </button>
             <hr />
             {session ? (
-              <button
-                onClick={() => {
-                  localStorage.removeItem("session623");
-                  location.reload();
-                }}
-              >
-                Sign out · {user.id}
-              </button>
+              <TeamAccess user={user} pending={pending} />
             ) : (
               <form
                 className="row"

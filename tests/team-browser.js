@@ -1,0 +1,116 @@
+import { chromium } from "@playwright/test";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { makeApp, firstLead, migration } from "../server.js";
+const { PGlite } = await import(
+  process.env.TEST_PGLITE || "@electric-sql/pglite"
+);
+const db = new PGlite();
+await db.exec(migration);
+const pool = {
+  connect: async () => pool,
+  query: db.query.bind(db),
+  release() {},
+};
+const password = randomUUID();
+await firstLead(pool, password);
+await firstLead(pool, randomUUID());
+const server = makeApp(pool).listen(0, "127.0.0.1");
+await once(server, "listening");
+const url = "http://127.0.0.1:" + server.address().port;
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || undefined,
+});
+try {
+  const button = (p, name) => p.getByRole("button", { name, exact: true });
+  async function login(id) {
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 840 },
+    });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(6000);
+    await p.goto(url);
+    await p.getByLabel("Scout ID", { exact: true }).fill(id);
+    await p.getByLabel("Password", { exact: true }).fill(password);
+    await button(p, "Sign in").click();
+    await p
+      .locator(".status")
+      .getByText("Synced")
+      .or(p.locator(".status").filter({ hasText: "Synced" }))
+      .first()
+      .waitFor();
+    return p;
+  }
+  assert.equal((await fetch(url + "/healthz")).status, 200);
+  const lead = await login("lead");
+  await lead.locator(".context").click();
+  await lead.getByText("Add a teammate").click();
+  await lead.getByLabel("New scout ID").fill("scout07");
+  await lead.getByLabel("Password", { exact: true }).fill(password);
+  await button(lead, "Create account").click();
+  await lead.getByText(/Created scout account/).waitFor();
+  await button(lead, "Close").click();
+  const scout = await login("scout07");
+  const token = await scout.evaluate(
+    () => JSON.parse(localStorage.session623).token,
+  );
+  const request = (path, token, body) =>
+    fetch(url + "/api/" + path, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  assert.equal(
+    (await request("members", token, { id: "other", role: "scout", password }))
+      .status,
+    403,
+  );
+  const admin = await lead.evaluate(
+    () => JSON.parse(localStorage.session623).token,
+  );
+  assert.equal(
+    (
+      await request("members", admin, {
+        id: "scout07",
+        role: "strategist",
+        password,
+      })
+    ).status,
+    409,
+  );
+  await scout.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await scout.context().setOffline(true);
+  await scout.getByLabel("Team number").fill("623");
+  await button(scout, "Auto points +10").click();
+  await scout.getByLabel("Teleop points", { exact: true }).fill("30");
+  await button(scout, "Review report").click();
+  await button(scout, "Save report").click();
+  await scout.locator(".status").filter({ hasText: "1 pending" }).waitFor();
+  await scout.reload();
+  await scout.locator(".status").filter({ hasText: "1 pending" }).waitFor();
+  await scout.context().setOffline(false);
+  await scout.locator(".status").filter({ hasText: "Synced" }).waitFor();
+  await lead.reload();
+  await lead.locator(".status").filter({ hasText: "Synced" }).waitFor();
+  await button(lead, "Team Averages").click();
+  assert((await lead.locator("main").innerText()).includes("40.0"));
+  assert.equal((await db.query("select * from reports")).rows.length, 1);
+  await scout.locator(".context").click();
+  await button(scout, "Sign out · scout07").click();
+  await button(scout, "Sign in").waitFor();
+  assert.equal(
+    (await request("sync", token, { event: "2026local", rows: [] })).status,
+    401,
+  );
+  console.log(
+    "Passed lead setup, account permissions, offline reload, cross-device sync, logout and session revocation",
+  );
+} finally {
+  server.close();
+  await browser.close();
+  await db.close();
+}

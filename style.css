@@ -366,3 +366,16 @@ dialog::backdrop {
     padding: 14px;
   }
 }
+.team-access summary {
+  color: var(--wine);
+  font-weight: 800;
+  line-height: 48px;
+  min-height: 48px;
+}
+.team-access[open] summary {
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.team-access select {
+  width: 100%;
+}

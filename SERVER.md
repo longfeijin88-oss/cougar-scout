@@ -42,3 +42,12 @@ All authenticated team members can view match and pit data. They can submit or r
 ## Testing
 
 Run npm test. The proxy test uses simulated TBA responses. For optional database integration tests, install @electric-sql/pglite in a separate temporary directory and set TEST_PGLITE to the file URL of its dist/index.js before running npm test. Tests use an in-memory PostgreSQL engine and never touch DATABASE_URL. Verify hosted connectivity and concurrent uploads separately.
+
+
+## Hosting checks
+
+Set REQUIRE_SHARED=true for deployments. Startup stops if the database or lead account is missing. A non-loopback listener also requires a database. GET /healthz checks database connectivity in shared mode. The public health response contains no account or event data.
+
+When signed in as a lead, open Event settings → Add a teammate to create scouts and strategists. Existing IDs cannot be overwritten from the app. Use the server account command for password resets and new leads. Online sign-out revokes the current token. Offline sign-out only removes the device's local sign-in.
+
+To run the two-session test, set TEST_PGLITE as described above, install Playwright Chromium, build the app, and run node tests/team-browser.js. It uses temporary browser profiles and a fresh in-memory database.
