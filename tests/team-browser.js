@@ -118,6 +118,26 @@ try {
   await button(lead, "Restore").click();
   await button(lead, "Active (1)").waitFor();
   assert((await lead.locator("main").innerText()).includes("40.0"));
+  await button(lead, "Import data").click();
+  await lead
+    .getByLabel("Choose data file")
+    .setInputFiles({
+      name: "new.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Team,Match,Auto,Teleop\n623,1,10,30\n623,2,20,50"),
+    });
+  lead.on("dialog", (d) => d.accept());
+  const saved = lead.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/sync") &&
+      r.request().postDataJSON().rows?.length === 1,
+  );
+  await button(lead, "Save 1 ready reports").click();
+  assert.deepEqual((await (await saved).json()).rejected, []);
+  await scout.reload();
+  await scout.locator(".status").filter({ hasText: "Synced" }).waitFor();
+  await button(scout, "Team Averages").click();
+  assert((await scout.locator("main").innerText()).includes("55.0"));
   await scout.locator(".context").click();
   await button(scout, "Sign out · scout07").click();
   await button(scout, "Sign in").waitFor();

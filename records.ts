@@ -167,3 +167,26 @@ export function filter(rows: Row[], level: string, size: number) {
       )
     : list;
 }
+
+// Recheck the IndexedDB snapshot inside one transaction before committing the batch.
+export function saveBatch(event: string, batch: Report[]) {
+  return update<Store>(key(event), (current) => {
+    const s = current || blank();
+    const seen = new Set(
+      [...s.rows, ...(s.trash || [])].map((r) => r.num + "/" + r.match),
+    );
+    const rows = batch.map((r) => {
+      const k = r.num + "/" + r.match;
+      if (r.event !== event || seen.has(k))
+        throw Error("Records changed. Reopen the preview to check duplicates.");
+      seen.add(k);
+      return { ...r, id: crypto.randomUUID(), at: Date.now(), approved: true };
+    });
+    return {
+      ...s,
+      rows: [...s.rows, ...rows],
+      history: [...s.history, ...rows],
+      queue: session ? [...s.queue, ...rows] : s.queue,
+    };
+  });
+}

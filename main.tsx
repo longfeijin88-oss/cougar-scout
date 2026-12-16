@@ -33,6 +33,8 @@ import Matches from "./Matches";
 import { Averages, Compare } from "./Analytics";
 import { summary, labels, metrics } from "./stats";
 
+import { lazy, Suspense } from "react";
+const Importer = lazy(() => import("./DataImport"));
 const tabs = ["Scout", "Team Averages", "Compare", "Matches"];
 const icons = [ClipboardPenLine, ChartColumn, Columns3, CalendarDays];
 const year = new Date().getFullYear();
@@ -456,7 +458,22 @@ function App({
             <X />
           </button>
         </div>
-        {panel === "Event settings" ? (
+        {panel === "Import data" ? (
+          <Suspense fallback="Opening importer…">
+            <Importer
+              event={event}
+              data={props.data}
+              existing={[...all, ...trash]}
+              owner={user.id}
+              done={async (count) => {
+                await reload();
+                open("Records");
+                send();
+                alert(count + " reports saved on this device.");
+              }}
+            />
+          </Suspense>
+        ) : panel === "Event settings" ? (
           <div className="stack">
             <label>
               Season{" "}
@@ -581,6 +598,12 @@ function App({
             ) : (
               <>
                 <div className="row">
+                  <button
+                    className="primary"
+                    onClick={() => open("Import data")}
+                  >
+                    Import data
+                  </button>
                   <button onClick={() => csv(all, event)}>
                     Export raw CSV
                   </button>

@@ -96,7 +96,9 @@ function valid(r, event, user) {
     /^[1-9]\d*$/.test(r.num) &&
     str(r.match, 40) &&
     /^[a-z0-9_-]+$/.test(r.match) &&
-    (r.match === "pit" ? list(r.pit) : /^[RB][123]$/.test(r.station)) &&
+    (r.match === "pit"
+      ? list(r.pit)
+      : r.station === "Unknown" || /^[RB][123]$/.test(r.station)) &&
     [r.start, r.end, r.name, r.notes].every((s) => str(s)) &&
     list(r.flags) &&
     [r.auto, r.tele].every(

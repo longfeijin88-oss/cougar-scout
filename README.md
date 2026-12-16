@@ -43,3 +43,11 @@ Powered by [The Blue Alliance](https://www.thebluealliance.com).
 Open Records or a team profile, select Delete and confirm the team and match. Trash keeps the original report and its revision history. Deleted reports are excluded from active exports and performance calculations. Open Trash and select Restore to recover one.
 
 Shared accounts must be online and the report must be synced. Leads can manage all reports. Other users can delete their own reports and undo their own deletions. Only a lead can undo a lead deletion. In single-device mode, these actions work offline for all local records. If a restored report competes with another for the same robot and match, a lead must resolve the conflict before either counts.
+
+## Import or sort a dataset
+
+Choose the target event, open Records → Import data, then paste cells or choose CSV, TSV, XLSX, HTML or an EML with a table. Select a sheet, check the header setting, review the suggested columns and tap any heading to sort. Search and export a filtered CSV even if the file has no scouting fields. Files are read locally. The preview supports up to 5,000 data rows, 100 columns and 8 MB per file.
+
+Tap a cell to fix it. Uncheck rows you want to omit. Search and filters affect the CSV and preview only. Save includes every ready row across pages. The signed-in importer owns the reports. Check the event and make sure shared records have synced before importing. Duplicate robot and match pairs are blocked, including matches already in Trash. Simultaneous submissions on different devices still follow normal lead review.
+
+For the 20-column scouting form, verify G and J as Auto and Teleop. Defense zero is unobserved. Ratings are retained without rescaling. Climb and ranking points are recorded in Notes, never added to scores. To keep a range without inventing a score, enable the estimates option. Keep your original file for a complete backup.
