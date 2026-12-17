@@ -1,5 +1,11 @@
 import "@fontsource-variable/manrope/index.css";
+import "@fontsource/barlow-condensed/latin-700.css";
+import "@fontsource/barlow-condensed/latin-700-italic.css";
 import "./style.css";
+import Coverage from "./Coverage";
+import { useCoverage } from "./useCoverage";
+import { bySchedule } from "./match";
+import { myJobs, changed as lineupChanged } from "./rotation";
 import { useState as state, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -7,6 +13,7 @@ import {
   ChartColumn,
   Columns3,
   CalendarDays,
+  Users,
   ChevronDown,
   RefreshCw,
   FolderOpen,
@@ -35,8 +42,8 @@ import { summary, labels, metrics } from "./stats";
 
 import { lazy, Suspense } from "react";
 const Importer = lazy(() => import("./DataImport"));
-const tabs = ["Scout", "Team Averages", "Compare", "Matches"];
-const icons = [ClipboardPenLine, ChartColumn, Columns3, CalendarDays];
+const tabs = ["Scout", "Team Averages", "Compare", "Matches", "Coverage"];
+const icons = [ClipboardPenLine, ChartColumn, Columns3, CalendarDays, Users];
 const year = new Date().getFullYear();
 const local = year + "local";
 const empty: EventData = {
@@ -56,7 +63,7 @@ function Assignment({
   const [value, change] = usePlan(event, "assignment-" + num, "");
   return (
     <label>
-      Assigned scout{" "}
+      Pit scout{" "}
       <input
         readOnly={user.role !== "lead"}
         value={value}
@@ -174,6 +181,15 @@ function App({
   const [store, storeTo] = state<Awaited<ReturnType<typeof load>>>(),
     [data, replace] = state(empty),
     [initial, init] = state<Partial<Report>>();
+  const coverage = useCoverage(event, user.id);
+  const [matchKey, selectMatch] = state("");
+  const [showFilters, setFilters] = state(false);
+  const matches = [
+    ...data.matches,
+    ...coverage.board.slots.filter(
+      (s) => !data.matches.some((m) => m.key === s.key),
+    ),
+  ].sort(bySchedule);
   const [trashed, showTrash] = state(false);
   const [confirmPurge, arm] = state<Row>();
   const [recordMessage, notify] = state("");
@@ -270,6 +286,12 @@ function App({
     }
   }
   const all = store?.rows || [];
+  const jobs = myJobs(matches, coverage.board.slots, user.id, all);
+  const checkLineup = coverage.board.slots.some(
+    (s) =>
+      s.owners.includes(user.id) &&
+      lineupChanged(matches.find((m) => m.key === s.key) || s, s),
+  );
   const trash = store?.trash || [];
   const profile = panel === "Team profile";
   const visible = (trashed ? trash : all).filter(
@@ -312,7 +334,7 @@ function App({
   }
   const rows = filter(all, level, windowSize);
   const changed = (x: Row) => {
-    const assigned = data.matches.find((m) => m.key === x.match)?.teams[
+    const assigned = matches.find((m) => m.key === x.match)?.teams[
       stations.indexOf(x.station)
     ];
     return !!assigned && assigned !== x.num;
@@ -327,6 +349,7 @@ function App({
   for (const x of [...all].sort((a, b) => a.at - b.at))
     names.set(x.num, x.name);
   function go(i: number) {
+    if (i === 4) coverage.refresh();
     open("");
     tabTo(i);
     window.scrollTo(0, 0);
@@ -341,6 +364,7 @@ function App({
     rows,
     data: {
       ...data,
+      matches,
       teams: Array.from(names, ([num, name]) => ({ num, name })),
     },
     selected,
@@ -356,7 +380,7 @@ function App({
       go(2);
     },
     scout: (match: string, station: string, num: string) =>
-      edit({ match, station, num, name: names.get(num) || "" }),
+      edit({ match, station, num, name: names.get(num) || "Team " + num }),
   };
   const pending = store?.queue.length || 0;
   const stats = summary(rows, num);
@@ -364,9 +388,15 @@ function App({
     <>
       <aside>
         <div className="brand">
-          <img src="/icon192.png" width="48" alt="" />
+          <svg width="38" height="30" viewBox="0 0 114 84" aria-hidden="true">
+            <path
+              fill="#ffc84a"
+              d="M28 0H114L100 25H42L28 42L42 59H100L86 84H28L0 42Z"
+            />
+            <path fill="#fff" d="M51 36H107L99 49H43Z" />
+          </svg>
           <div>
-            Cougar Scout<small>OAKTON · FRC 623</small>
+            Cougar <em>Scout</em>
           </div>
         </div>
         <nav>
@@ -375,11 +405,15 @@ function App({
             return (
               <button
                 key={v}
+                aria-label={v}
                 aria-current={tab === i ? "page" : undefined}
                 onClick={() => go(i)}
               >
                 <Icon size={21} />
-                {v}
+                <span className="nav-long">{v}</span>
+                <span className="nav-short" aria-hidden="true">
+                  {i === 1 ? "Teams" : v}
+                </span>
               </button>
             );
           })}
@@ -389,7 +423,7 @@ function App({
             <span>{user.id.slice(0, 2).toUpperCase()}</span>
             <div>
               {user.id}
-              <small>{session ? user.role : "On this device"}</small>
+              <small>{session ? user.role : "Device only"}</small>
             </div>
             <Settings2 size={17} />
           </button>
@@ -426,9 +460,15 @@ function App({
                   : "Local only"}
           </button>
         </header>
-        <div className="body">
+        <div className="body" data-page={tab}>
           <div className="heading">
-            <h1>{tabs[tab]}</h1>
+            <h1>
+              {tab === 3
+                ? "Match brief"
+                : tab === 4
+                  ? "Station coverage"
+                  : tabs[tab]}
+            </h1>
             <button onClick={() => open("Records")}>
               <FolderOpen size={18} /> Records <span>{all.length}</span>
             </button>
@@ -446,7 +486,18 @@ function App({
               </button>
             </p>
           )}
-          {tab !== 0 && (
+          {tab === 3 && (
+            <button
+              className="filter-summary"
+              aria-expanded={showFilters}
+              onClick={() => setFilters(!showFilters)}
+            >
+              <Settings2 size={15} /> Scores · {level} ·{" "}
+              {windowSize ? "Last " + windowSize : "Full event"}{" "}
+              <ChevronDown size={15} />
+            </button>
+          )}
+          {tab !== 0 && tab !== 4 && (tab !== 3 || showFilters) && (
             <div className="row filters">
               <select
                 aria-label="Match type"
@@ -481,14 +532,47 @@ function App({
               {...props}
               rows={all}
               initial={initial}
+              jobs={jobs}
+              coverageNotice={
+                checkLineup
+                  ? "Lineup changed. Check Coverage before scouting."
+                  : coverage.message
+              }
               save={save}
             />
           ) : tab === 1 ? (
             <Averages {...props} />
           ) : tab === 2 ? (
             <Compare {...props} />
-          ) : (
-            <Matches {...props} update={update} refresh={refresh} />
+          ) : tab === 3 ? (
+            <Matches
+              {...props}
+              matchKey={matchKey}
+              selectMatch={selectMatch}
+              slots={coverage.board.slots}
+              coverage={(key) => {
+                selectMatch(key);
+                go(4);
+              }}
+              update={update}
+              refresh={refresh}
+            />
+          ) : null}
+          {store && (
+            <div hidden={tab !== 4}>
+              <Coverage
+                {...props}
+                rows={all}
+                coverage={coverage}
+                matchKey={matchKey}
+                selectMatch={selectMatch}
+                pending={store.queue}
+                schedule={() => go(3)}
+                settings={() => open("Event settings")}
+                sync={send}
+                online={online}
+              />
+            </div>
           )}
         </div>
       </main>
@@ -588,7 +672,11 @@ function App({
             </button>
             <hr />
             {session ? (
-              <TeamAccess user={user} pending={pending} />
+              <TeamAccess
+                user={user}
+                pending={pending}
+                created={coverage.refresh}
+              />
             ) : (
               <form
                 className="row"

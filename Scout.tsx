@@ -1,8 +1,11 @@
 import React, { useState } from "react";
 import { stations, type Common, type Report } from "./model";
 import "./scout.css";
+import type { myJobs } from "./rotation";
 
 type Props = Common & {
+  jobs: ReturnType<typeof myJobs>;
+  coverageNotice: string;
   save: (r: Report) => Promise<void>;
   initial?: Partial<Report>;
 };
@@ -65,6 +68,9 @@ export default function Scout(props: Props) {
         </div>
         <span className="muted">Scout · {props.user.id}</span>
       </div>
+      {!pit && props.coverageNotice && (
+        <small role="status">{props.coverageNotice}</small>
+      )}
       <Entry
         key={String(pit)}
         {...props}
@@ -85,6 +91,8 @@ function Entry({
   initial,
   save,
   pit,
+  jobs,
+  scout,
 }: Props & { pit: boolean }) {
   const config = seasons[event.slice(0, 4)] || defaults;
   const names = new Map(
@@ -113,7 +121,7 @@ function Entry({
       match,
       station,
       num,
-      name: names.get(num) || "",
+      name: names.get(num) || (num ? "Team " + num : ""),
       auto: null,
       tele: null,
       speed: null,
@@ -152,6 +160,19 @@ function Entry({
     });
   });
   const { r } = draft;
+  const job = jobs[0];
+  const startJob = () =>
+    job && scout(job.m.key, stations[job.i], job.m.teams[job.i]);
+  const currentJob = jobs.find(
+    (j) =>
+      j.m.key === r.match &&
+      j.i === stations.indexOf(r.station) &&
+      j.m.teams[j.i] === r.num,
+  );
+  const [setup, showSetup] = useState(
+    pit || (!initial?.num && !currentJob) || !r.name,
+  );
+
   const [review, setReview] = useState(false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -174,7 +195,9 @@ function Entry({
     patch({
       match,
       station,
-      ...(num || expected ? { num, name: names.get(num) || "" } : {}),
+      ...(num || expected
+        ? { num, name: names.get(num) || (num ? "Team " + num : "") }
+        : {}),
     });
   }
   function selectTeam(num: string) {
@@ -234,19 +257,30 @@ function Entry({
               {Math.abs(n)}
             </button>
           ))}
-        </div>
-        <div>
           <button
+            className="zero"
+            aria-label={label + " observed zero"}
+            disabled={r[k] !== null}
+            onClick={() => score(0)}
+          >
+            0
+          </button>
+          <button
+            className="undo"
             aria-label={"Undo " + label}
             disabled={!history.length}
             onClick={() => score(history[history.length - 1], true)}
           >
-            ↶ Undo
-          </button>
-          <button disabled={r[k] === null} onClick={() => score(null)}>
-            Not observed
+            Undo
           </button>
         </div>
+        <button
+          className="unseen"
+          disabled={r[k] === null}
+          onClick={() => score(null)}
+        >
+          Not observed
+        </button>
       </div>
     );
   }
@@ -295,6 +329,10 @@ function Entry({
     }
   }
   function next() {
+    if (!pit && job) {
+      startJob();
+      return;
+    }
     const idx = data.matches.findIndex((m) => m.key === r.match);
     const match = pit
       ? "pit"
@@ -313,22 +351,24 @@ function Entry({
       )
     )
       return;
+    showSetup(true);
     change(wrap(robot));
     setSaved(false);
     top();
   }
   const banner = (
     <div className="robot-banner">
-      <strong>
-        {r.num || "Team"}{" "}
-        <small>{pit ? "PIT" : r.match.toUpperCase() + " · " + r.station}</small>
-      </strong>
+      <div>
+        <small>
+          {pit ? "Pit" : r.match.toUpperCase() + " · " + r.station}
+          {currentJob ? " · Assigned to you" : ""}
+        </small>
+        <strong>Team {r.num || "—"}</strong>
+      </div>
       {!pit && (
         <span>
-          {r.auto === null && r.tele === null
-            ? "—"
-            : (r.auto ?? 0) + (r.tele ?? 0)}{" "}
-          pts
+          {r.auto === null || r.tele === null || noShow ? "—" : r.auto + r.tele}
+          <small>total pts</small>
         </span>
       )}
     </div>
@@ -382,16 +422,46 @@ function Entry({
             className="primary"
             onClick={saved ? next : submit}
           >
-            {saved ? (pit ? "Next team" : "Next match") : "Save report"}
+            {saved
+              ? pit
+                ? "Next team"
+                : job
+                  ? "Next assignment · " + job.m.key.toUpperCase()
+                  : "Next match"
+              : "Save report"}
           </button>
         </div>
       </section>
     );
   return (
     <>
+      {!pit && job && !currentJob && !r.id && (
+        <button className="assignment" onClick={startJob}>
+          Your next assignment · {job.m.key.toUpperCase()} · {stations[job.i]} ·
+          Team {job.m.teams[job.i]} →
+        </button>
+      )}
       {banner}
       {warning}
-      <section className="card scout-assign" data-pit={pit}>
+      {!pit && mismatch && !setup && (
+        <p role="alert">
+          The schedule now lists {expected} for {r.station}. Check match setup.
+        </p>
+      )}
+      {!pit && (
+        <button
+          className="edit-setup"
+          aria-expanded={setup}
+          onClick={() => showSetup(!setup)}
+        >
+          {setup ? "Hide setup" : (r.name || "Match setup") + " · Show setup"}
+        </button>
+      )}
+      <section
+        hidden={!pit && !setup}
+        className="card scout-assign"
+        data-pit={pit}
+      >
         {!pit && (
           <>
             <label>
@@ -466,6 +536,17 @@ function Entry({
             </option>
           ))}
         </datalist>
+        {!pit && valid && (
+          <button
+            className="begin-score"
+            onClick={() => {
+              showSetup(false);
+              top();
+            }}
+          >
+            Start scoring →
+          </button>
+        )}
         {mismatch && (
           <div role="alert">
             Schedule lists team {expected} for {r.station}. Check the robot
@@ -495,11 +576,13 @@ function Entry({
         </section>
       ) : (
         <>
-          <div className="grid">
+          <div className="grid counters">
             {counter("auto", "Auto points")}
             {counter("tele", "Teleop points")}
           </div>
-          <small className="muted">{config.rules}</small>
+          <small className="muted">
+            0 means observed zero. A blank means unknown. {config.rules}
+          </small>
           <section className="card scout-flags">
             <div className="row">
               {[

@@ -189,3 +189,123 @@
     grid-auto-flow: row;
   }
 }
+.scouting {
+  gap: 10px;
+}
+.scouting .assignment {
+  background: var(--gold);
+  color: #320f1e;
+}
+.scouting .edit-setup {
+  justify-self: start;
+  min-height: 36px;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.robot-banner {
+  background: #461024;
+  padding: 12px 20px;
+}
+.robot-banner strong,
+.robot-banner span {
+  font: 700 38px/1 var(--display);
+}
+.robot-banner small {
+  display: block;
+  margin: 0;
+  color: #f6dae3;
+  font:
+    750 12px/1.5 "Manrope Variable",
+    sans-serif;
+}
+.robot-banner span {
+  text-align: right;
+  color: var(--gold);
+}
+.scout-score {
+  position: relative;
+  gap: 6px;
+  padding: 14px;
+}
+.scout-score label {
+  font: 700 26px/1 var(--display);
+  gap: 5px;
+}
+.scout-score label input {
+  width: 26%;
+  font: 700 32px/1 var(--display);
+  padding: 0 6px;
+  min-height: 42px;
+}
+.scouting .scout-score .unseen {
+  border: none;
+  background: none;
+  position: absolute;
+  right: 31%;
+  top: 14px;
+  font-size: 12px;
+  min-height: 42px;
+  padding: 2px;
+}
+.scout-score > div:first-of-type {
+  grid-template-columns: 1.45fr 1fr 1fr 1fr 1fr 1.2fr;
+}
+.scout-score > div:first-of-type .undo {
+  font-size: 14px;
+}
+.scout-score > div:first-of-type button {
+  min-height: 54px;
+}
+.scout-score > div:first-of-type .gold {
+  font-size: 23px;
+}
+@container (max-width:610px) {
+  .scout-score {
+    padding: 10px;
+    gap: 5px;
+  }
+  .counters {
+    gap: 8px;
+  }
+  .scout-score label {
+    font-size: 22px;
+  }
+  .scouting .scout-score .unseen {
+    top: 10px;
+    font-size: 11px;
+  }
+  .scout-score > div:first-of-type {
+    gap: 4px;
+  }
+  .scout-score > div:first-of-type button {
+    font-size: 17px;
+  }
+  .scout-score > div:first-of-type .undo {
+    font-size: 12px;
+  }
+  .scout-score > div:first-of-type .gold {
+    font-size: 20px;
+  }
+  .robot-banner strong,
+  .robot-banner span {
+    font-size: 34px;
+  }
+}
+.scout-assign .begin-score {
+  grid-column: 1/-1;
+  background: var(--wine);
+  color: white;
+}
+@container (max-width:345px) {
+  .scouting .scout-score .unseen {
+    right: 30%;
+    font-size: 10px;
+  }
+  .scout-score label {
+    font-size: 20px;
+  }
+}

@@ -485,6 +485,80 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
     });
     res.json({ ok: true });
   });
+  // Treat a multi-match rotation as one versioned plan. Never let stale
+  // browser tabs overwrite another lead's published assignments.
+  app.all("/api/coverage/:event", async (req, res) => {
+    const { event } = req.params;
+    if (!validEvent(event)) throw error(400, "Invalid event.");
+    const editing = req.method === "PUT",
+      lead = req.user.role === "lead";
+    if (!editing && req.method !== "GET") throw error(405, "Invalid method.");
+    if (editing && !lead) throw error(403, "Only leads can publish coverage.");
+    const result = await transaction(pool, async (db) => {
+      if (editing)
+        await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
+      const roster = lead
+        ? (await db.query("SELECT id,role FROM scouts ORDER BY id")).rows
+        : [];
+      const args = [event, "coverage", "stations"];
+      const stored = (
+        await db.query(
+          "SELECT body FROM planning WHERE event=$1 AND kind=$2 AND item=$3",
+          args,
+        )
+      ).rows[0]?.body || { version: 0, slots: [] };
+      if (!editing) return { ...stored, roster };
+      const { version, slots } = req.body || {};
+      if (version !== stored.version)
+        throw error(
+          409,
+          "Coverage changed. Reload the published plan before editing.",
+        );
+      if (!Array.isArray(slots) || slots.length > 1000)
+        throw error(400, "Invalid coverage plan.");
+      const seen = new Set(),
+        ids = new Set(roster.map((u) => u.id));
+      const clean = slots.map((slot) => {
+        const { key, teams, owners, time } = slot || {};
+        if (
+          typeof key !== "string" ||
+          key.length > 40 ||
+          !/^(?:qm|pm|(?:ef|qf|sf|f)[1-9]\d*m)[1-9]\d*$/.test(key) ||
+          seen.has(key) ||
+          !Array.isArray(teams) ||
+          teams.length !== 6 ||
+          new Set(teams).size !== 6 ||
+          !teams.every(
+            (n) => typeof n === "string" && /^[1-9]\d{0,4}$/.test(n),
+          ) ||
+          !Array.isArray(owners) ||
+          owners.length !== 6 ||
+          !owners.every((n) => n === "" || ids.has(n)) ||
+          new Set(owners.filter(Boolean)).size !== owners.filter(Boolean).length
+        )
+          throw error(
+            400,
+            "Each match needs six distinct robots and each scout can cover only one station. Check the roster.",
+          );
+        seen.add(key);
+        return {
+          key,
+          teams,
+          owners,
+          ...(Number.isSafeInteger(time) && time > 0 && time < 1e11
+            ? { time }
+            : {}),
+        };
+      });
+      const plan = { slots: clean, version: version + 1 };
+      await db.query(
+        "INSERT INTO planning VALUES($1,$2,$3,$4,$5) ON CONFLICT(event,kind,item) DO UPDATE SET body=$4,updated_by=$5",
+        [...args, plan, req.user.id],
+      );
+      return { ...plan, roster };
+    });
+    res.json(result);
+  });
   app.all("/api/plan/:event/:key", async (req, res) => {
     const { event, key } = req.params;
     if (!validEvent(event) || key.length > 200)

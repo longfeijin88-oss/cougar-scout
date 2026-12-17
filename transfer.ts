@@ -1,6 +1,6 @@
-import jsQR from "jsqr";
 import type { Report } from "./model";
 export async function readQR(file: File, event: string) {
+  const { default: jsQR } = await import("jsqr");
   const image = await createImageBitmap(file),
     canvas = document.createElement("canvas");
   const scale = Math.min(1, 2000 / Math.max(image.width, image.height));

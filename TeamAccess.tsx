@@ -5,9 +5,11 @@ import { api } from "./plans";
 export default function TeamAccess({
   user,
   pending,
+  created,
 }: {
   user: User;
   pending: number;
+  created: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, show] = useState("");
@@ -60,6 +62,7 @@ export default function TeamAccess({
                   Object.fromEntries(new FormData(form)),
                 );
                 form.reset();
+                created();
                 show(
                   "Created " +
                     role +

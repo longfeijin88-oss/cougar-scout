@@ -183,6 +183,35 @@ test(
           .length,
         0,
       );
+    const route = "coverage/" + event;
+    const slot = {
+      key: "qm42",
+      teams: ["1", "2", "3", "4", "5", "623"],
+      owners: ["scout", "", "", "", "", "lead"],
+    };
+    const publish = (token, version, slots) =>
+      call(route, { version, slots }, token, "PUT");
+    assert.equal((await publish(scout, 0, [slot])).code, 403);
+    assert.equal((await publish(strategist, 0, [slot])).code, 403);
+    assert.equal((await publish(lead, 0, [slot, slot])).code, 400);
+    for (const id of ["scout", "unknown"]) {
+      assert.equal(
+        (
+          await publish(lead, 0, [
+            { ...slot, owners: ["scout", id, "", "", "", ""] },
+          ])
+        ).code,
+        400,
+      );
+    }
+    const plan = await publish(lead, 0, [slot]);
+    assert.equal(plan.version, 1);
+    assert.equal(plan.roster.length, 3);
+    assert.equal((await publish(lead, 0, [])).code, 409);
+    const view = await call(route, undefined, scout);
+    assert.deepEqual(view.slots, [slot]);
+    assert.deepEqual(view.roster, []);
+    assert.equal((await call("coverage/other", undefined, lead)).version, 0);
     const path = "plan/" + event + "/picklist";
     assert.equal((await call(path, { value: "623" }, scout, "PUT")).code, 403);
     assert.equal(

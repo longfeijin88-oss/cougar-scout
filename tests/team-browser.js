@@ -153,6 +153,59 @@ try {
   await button(scout, "Active (1)").waitFor();
   await button(scout, "Trash (0)").waitFor();
   await button(scout, "Close").click();
+  await button(lead, "Close").click();
+  await button(lead, "Matches").click();
+  await button(lead, "+ Manual match").click();
+  await lead.locator("[name=key]").fill("qm42");
+  for (const [j, station] of ["R1", "R2", "R3", "B1", "B2", "B3"].entries()) {
+    await lead
+      .locator("[name=" + station + "]")
+      .fill(["623", "1727", "5338", "4419", "2781", "8024"][j]);
+  }
+  await button(lead, "Add match").click();
+  await button(lead, "B2 Team 2781").click();
+  await button(lead, "Scout 2781 →").waitFor();
+  await button(lead, "Coverage").click();
+  await button(lead, "Preview rotation").click();
+  await lead.getByLabel("Scout for R1").selectOption("");
+  await lead.getByLabel("Scout for B2").selectOption("scout07");
+  assert(
+    await lead
+      .getByLabel("Scout for R1")
+      .locator("option[value=scout07]")
+      .isDisabled(),
+  );
+  await button(lead, "Publish assignments").click();
+  await lead.getByText("Assignments published.").waitFor();
+  await button(scout, "Coverage").click();
+  await scout.getByText("QM42 · 1 of 6 assigned").waitFor();
+  assert.equal(await button(scout, "Preview rotation").count(), 0);
+  await scout.getByText(/Event coverage/).click();
+  await scout.getByLabel("Filter coverage").selectOption("Mine");
+  await scout
+    .locator(".overview-list button")
+    .filter({ hasText: "B2" })
+    .click();
+  await scout.context().setOffline(true);
+  await scout.reload();
+  await scout
+    .getByRole("button", { name: /Your next assignment · QM42 · B2/ })
+    .click();
+  assert.equal(await scout.getByLabel("Team number").inputValue(), "2781");
+  await button(scout, "Auto points observed zero").click();
+  await button(scout, "Teleop points +10").click();
+  await button(scout, "Review report").click();
+  await button(scout, "Save report").click();
+  await scout.locator(".status").filter({ hasText: "1 pending" }).waitFor();
+  await button(scout, "Coverage").click();
+  await scout.getByText("Queued", { exact: true }).waitFor();
+  await scout.context().setOffline(false);
+  await scout.getByText("Reported", { exact: true }).waitFor();
+  await lead.reload();
+  await lead.locator(".status").filter({ hasText: "Synced" }).waitFor();
+  await button(lead, "Coverage").click();
+  await lead.getByText("Reported", { exact: true }).waitFor();
+  console.log("Shared match assignment, offline scoring and coverage passed");
   await scout.locator(".context").click();
   await button(scout, "Sign out · scout07").click();
   await button(scout, "Sign in").waitFor();

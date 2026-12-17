@@ -22,13 +22,23 @@ For manual installation, team accounts, PostgreSQL and hosting, follow [SERVER.m
 
 ## Competition checklist
 
-- Sign in on each trusted device. Confirm the event, local time zone and all six stations for the first match. Open one team profile to review its assignment.
+- Sign in on each trusted device. Confirm the event, local time zone and all six stations for the first match. Check Coverage for your match station. The separate pit scout field lives on each team profile.
 - Refresh Matches while connected. Reload offline once and check the schedule. Avoid private browsing and do not clear site data.
 - Record only the assigned robot's observed points. Include endgame once in Teleop. Use zero for an observed zero and leave unseen metrics blank. Report breakdowns and no-shows separately.
 - Review, save and confirm the next robot. Keep the event open on reconnect until the queue clears. Reopen any other events with pending reports.
 - Leads review conflicting reports in Records and approve one. Station changes need a manual check. A profile shows all reports, including superseded ones.
 - Export raw reports from Records and filtered summaries from Team Averages. A report's QR image can also be imported from Records. Shared transfers require the original scout account. Very long reports may require CSV for backup.
 - Keep team devices secure. Signing out does not erase local caches. Avoid concurrent edits to the same picklist or plan.
+
+## Match brief and station coverage
+
+1. In Matches, load the event or enter a manual match. Select a robot on the field to inspect its recent scores and latest note. The score filter controls the reports used for comparisons. The schedule selector controls which match appears.
+2. With a lead account, open Coverage. Use Team accounts to add teammates. Pick a scout at each station, or select available accounts and preview a rotation for this match, up to five matches or the remaining round. Automatic rotation skips reported stations, keeps existing assignments and balances assignment counts. Review station changes and publish while online. Refreshing the page discards unpublished changes.
+3. Everyone should open the same event while connected. The app checks for new assignments every 15 seconds. Published lineups are cached, including manual matches. If a local schedule conflicts with the published lineup, refresh the schedule and have a lead review the affected match. Leads can keep the same scouts by station and republish.
+4. Scouts can open their next assignment in Scout, or filter Event coverage by Mine. Match, team and station are filled in. Start scoring collapses setup. Tap 0 for an observed zero. A blank phase leaves the combined total unavailable. Review and save, then continue to the next assignment.
+5. Coverage tracks active reports by match and robot. Queued is visible on the originating device until sync. Missing can include an offline report still on another device. Review flags conflicts or station mismatches. Assignments guide scouts without preventing a substitute from reporting.
+
+Published rotations use a separate versioned entry in the existing planning table. Lead-only writes reject a stale version or duplicate scout in one match. Single-device mode stores assignments locally.
 
 ## Development
 
