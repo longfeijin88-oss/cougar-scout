@@ -41,4 +41,13 @@ test("local trash survives new entries and prevents QR replay or double counting
   assert.equal(s.trash.length, 0);
   assert.equal(s.rows.length, 2);
   assert.equal(filter(s.rows, "Qualifications", 0).length, 0);
+  assert.throws(() => localState(s, r, "purge"), /changed/);
+  s = localState(s, r, "delete");
+  s = localState(s, s.trash[0], "purge");
+  assert.equal(s.trash.length, 0);
+  assert.deepEqual(
+    s.history.map((x) => x.id),
+    ["other"],
+  );
+  assert.throws(() => merge(s, r, false), /permanently/);
 });

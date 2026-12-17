@@ -100,10 +100,11 @@ try {
   assert((await lead.locator("main").innerText()).includes("40.0"));
   assert.equal((await db.query("select * from reports")).rows.length, 1);
   await lead.getByRole("button", { name: /Records/ }).click();
-  lead.once("dialog", (d) => d.dismiss());
-  await button(lead, "Delete").click();
-  assert.equal(await lead.locator(".record").count(), 1);
-  lead.once("dialog", (d) => d.accept());
+  const popups = [];
+  lead.on("dialog", (d) => {
+    popups.push(d.message());
+    d.accept();
+  });
   await button(lead, "Delete").click();
   await button(lead, "Trash (1)").waitFor();
   assert(!(await lead.locator("main").innerText()).includes("40.0"));
@@ -114,19 +115,17 @@ try {
   assert.equal(await button(scout, "Restore").count(), 0);
   await button(scout, "Close").click();
   await button(lead, "Trash (1)").click();
-  lead.once("dialog", (d) => d.accept());
+  assert.equal(await button(lead, "Permanently delete").count(), 1);
   await button(lead, "Restore").click();
   await button(lead, "Active (1)").waitFor();
   assert((await lead.locator("main").innerText()).includes("40.0"));
   await button(lead, "Import data").click();
-  await lead
-    .getByLabel("Choose data file")
-    .setInputFiles({
-      name: "new.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from("Team,Match,Auto,Teleop\n623,1,10,30\n623,2,20,50"),
-    });
-  lead.on("dialog", (d) => d.accept());
+  await lead.getByLabel("Choose data file").setInputFiles({
+    name: "new.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Team,Match,Auto,Teleop\n623,1,10,30\n623,2,20,50"),
+  });
+  assert.deepEqual(popups, []);
   const saved = lead.waitForResponse(
     (r) =>
       r.url().endsWith("/api/sync") &&
@@ -138,6 +137,22 @@ try {
   await scout.locator(".status").filter({ hasText: "Synced" }).waitFor();
   await button(scout, "Team Averages").click();
   assert((await scout.locator("main").innerText()).includes("55.0"));
+  await button(lead, "Active (2)").click();
+  await lead
+    .locator(".record")
+    .filter({ hasText: "QM2" })
+    .getByText("Delete", { exact: true })
+    .click();
+  await button(lead, "Trash (1)").click();
+  await button(lead, "Permanently delete").click();
+  await button(lead, "Delete forever").click();
+  await button(lead, "Trash (0)").waitFor();
+  await scout.reload();
+  await scout.locator(".status").filter({ hasText: "Synced" }).waitFor();
+  await scout.getByRole("button", { name: /Records/ }).click();
+  await button(scout, "Active (1)").waitFor();
+  await button(scout, "Trash (0)").waitFor();
+  await button(scout, "Close").click();
   await scout.locator(".context").click();
   await button(scout, "Sign out · scout07").click();
   await button(scout, "Sign in").waitFor();

@@ -87,7 +87,7 @@ function Shell() {
   if (shared && !session)
     return (
       <form
-        className="card welcome"
+        className="welcome login"
         onSubmit={async (e) => {
           e.preventDefault();
           try {
@@ -103,24 +103,34 @@ function Shell() {
           }
         }}
       >
-        <img width="64" src="/icon192.png" alt="" />
-        <h1>Cougar Scout</h1>
-        <p>Oakton Cougar Robotics · 623</p>
-        <input
-          required
-          name="id"
-          placeholder="Scout ID"
-          aria-label="Scout ID"
-        />
-        <input
-          type="password"
-          required
-          name="password"
-          placeholder="Password"
-          aria-label="Password"
-        />
+        <div className="login-brand">
+          <img width="62" src="/icon192.png" alt="" />
+          <div>
+            <small>OAKTON ROBOTICS · FRC 623</small>
+            <h1>Cougar Scout</h1>
+          </div>
+        </div>
+        <label>
+          Scout ID
+          <input
+            required
+            name="id"
+            autoComplete="username"
+            aria-label="Scout ID"
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            required
+            name="password"
+            autoComplete="current-password"
+            aria-label="Password"
+          />
+        </label>
         <button className="primary">Sign in</button>
-        {err}
+        {err && <div role="alert">{err}</div>}
       </form>
     );
   if (!shared && session) {
@@ -165,6 +175,9 @@ function App({
     [data, replace] = state(empty),
     [initial, init] = state<Partial<Report>>();
   const [trashed, showTrash] = state(false);
+  const [confirmPurge, arm] = state<Row>();
+  const [recordMessage, notify] = state("");
+  const [search, findRecord] = state("");
   const [changing, setChanging] = state(false);
   const [checked, check] = state(false);
   const [online, connect] = state(navigator.onLine),
@@ -213,6 +226,9 @@ function App({
     };
   }, []);
   useEffect(() => {
+    arm(undefined);
+    notify("");
+    findRecord("");
     showTrash(false);
     showQR("");
     if (panel) modal.current?.showModal();
@@ -255,25 +271,40 @@ function App({
   }
   const all = store?.rows || [];
   const trash = store?.trash || [];
-  const visible = trashed ? trash : all;
-  async function moveRecord(r: Row) {
-    if (lock.current) return alert("Syncing. Try again in a moment.");
-    const action = trashed ? "restore" : "delete";
-    const label = r.match.toUpperCase() + " · Team " + r.num + " · " + r.owner;
-    const message = trashed
-      ? "Restore " + label + "? Conflicting reports will need lead review."
-      : "Move " +
-        label +
-        " to Trash? This removes it from averages, charts and exports.";
-    if (!confirm(message)) return;
+  const profile = panel === "Team profile";
+  const visible = (trashed ? trash : all).filter(
+    (r) =>
+      (!profile || r.num === num) &&
+      [r.num, r.name, r.match, r.owner, r.notes]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
+  useEffect(() => {
+    if (initial?.id && store?.purged?.includes(initial.id)) init(undefined);
+  }, [store, initial]);
+  async function moveRecord(r: Row, action: "restore" | "delete" | "purge") {
+    if (lock.current) return notify("Syncing. Try again in a moment.");
+    arm(undefined);
+    notify("");
     lock.current = true;
     setChanging(true);
     try {
       await changeState(r, action);
       await reload();
       showQR("");
+      notify(
+        r.match.toUpperCase() +
+          " · Team " +
+          r.num +
+          {
+            delete: " moved to Trash",
+            restore: " restored",
+            purge: " permanently deleted",
+          }[action],
+      );
     } catch (e) {
-      alert(String(e));
+      notify(String(e));
     } finally {
       lock.current = false;
       setChanging(false);
@@ -328,8 +359,7 @@ function App({
       edit({ match, station, num, name: names.get(num) || "" }),
   };
   const pending = store?.queue.length || 0;
-  const profile = panel === "Team profile",
-    stats = summary(rows, num);
+  const stats = summary(rows, num);
   return (
     <>
       <aside>
@@ -355,9 +385,14 @@ function App({
           })}
         </nav>
         <div className="foot">
-          Oakton Cougar Robotics
-          <br />
-          Team 623
+          <button onClick={() => open("Event settings")}>
+            <span>{user.id.slice(0, 2).toUpperCase()}</span>
+            <div>
+              {user.id}
+              <small>{session ? user.role : "On this device"}</small>
+            </div>
+            <Settings2 size={17} />
+          </button>
         </div>
       </aside>
       <main>
@@ -367,7 +402,13 @@ function App({
             {event.slice(0, 4)} · {event.slice(4).toUpperCase()}
             <ChevronDown size={16} />
           </button>
-          <button className="status" onClick={() => open("Records")}>
+          <button
+            className="status"
+            data-synced={
+              !!session && checked && online && !syncErr && !pending && !review
+            }
+            onClick={() => open("Records")}
+          >
             <i />
             {!online ? "Offline · " : ""}
             {review
@@ -614,14 +655,10 @@ function App({
                     </button>
                   )}
                 </div>
-                <p>
-                  {session
-                    ? "Signed in as " + user.id
-                    : "Saved on this device. Shared sync requires server setup."}
-                </p>
-                <label>
-                  Import QR image
+                <details className="qr-import">
+                  <summary>Import QR image</summary>
                   <input
+                    aria-label="Import QR image"
                     type="file"
                     accept="image/*"
                     onChange={async (e) => {
@@ -645,7 +682,7 @@ function App({
                       }
                     }}
                   />
-                </label>
+                </details>
               </>
             )}
             {qr && (
@@ -659,6 +696,9 @@ function App({
                 className={!trashed ? "active" : ""}
                 aria-pressed={!trashed}
                 onClick={() => {
+                  arm(undefined);
+                  notify("");
+                  findRecord("");
                   showTrash(false);
                   showQR("");
                 }}
@@ -669,6 +709,9 @@ function App({
                 className={trashed ? "active" : ""}
                 aria-pressed={trashed}
                 onClick={() => {
+                  arm(undefined);
+                  notify("");
+                  findRecord("");
                   showTrash(true);
                   showQR("");
                 }}
@@ -679,11 +722,31 @@ function App({
             {session && !online && (
               <p>Reconnect to delete or restore shared reports.</p>
             )}
-            {!visible.some((r) => !profile || r.num === num) && (
-              <p>{trashed ? "Trash is empty." : "No active reports."}</p>
+            <input
+              className="record-search"
+              type="search"
+              aria-label="Search reports"
+              placeholder="Team, match, scout or notes"
+              value={search}
+              onChange={(e) => {
+                findRecord(e.target.value);
+                arm(undefined);
+                notify("");
+              }}
+            />
+            <div className="record-message" role="status">
+              {recordMessage}
+            </div>
+            {!visible.length && (
+              <p>
+                {search
+                  ? "No matching reports."
+                  : trashed
+                    ? "Trash is empty."
+                    : "No active reports."}
+              </p>
             )}
             {visible
-              .filter((r) => !profile || r.num === num)
               .sort((a, b) => b.at - a.at)
               .map((r) => (
                 <section key={r.id} className="card record">
@@ -715,7 +778,7 @@ function App({
                           .join(" · ")}
                   </p>
                   <small>{[r.start, r.end, ...r.flags].join(" · ")}</small>
-                  <p>{r.notes}</p>
+                  {r.notes && <p>{r.notes}</p>}
                   <div className="row">
                     {!trashed && (
                       <>
@@ -766,11 +829,45 @@ function App({
                         (!trashed || r.deletedBy === user.id))) && (
                       <button
                         disabled={changing || (!!session && !online)}
-                        onClick={() => moveRecord(r)}
+                        className={trashed ? "primary" : "trash-action"}
+                        onClick={() =>
+                          moveRecord(r, trashed ? "restore" : "delete")
+                        }
                       >
                         {trashed ? "Restore" : "Delete"}
                       </button>
                     )}
+                    {trashed &&
+                      (!session || user.role === "lead") &&
+                      (confirmPurge?.id === r.id &&
+                      confirmPurge.deletedAt === r.deletedAt ? (
+                        <div className="danger-zone">
+                          <b>
+                            Delete {r.match.toUpperCase()} · Team {r.num} and
+                            all revisions forever?
+                          </b>
+                          <div className="row">
+                            <button onClick={() => arm(undefined)}>
+                              Cancel
+                            </button>
+                            <button
+                              className="danger"
+                              disabled={changing || (!!session && !online)}
+                              onClick={() => moveRecord(r, "purge")}
+                            >
+                              Delete forever
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          className="trash-action"
+                          disabled={changing || (!!session && !online)}
+                          onClick={() => arm(r)}
+                        >
+                          Permanently delete
+                        </button>
+                      ))}
                   </div>
                 </section>
               ))}

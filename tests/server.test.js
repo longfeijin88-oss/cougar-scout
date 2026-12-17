@@ -161,6 +161,28 @@ test(
     assert.equal(restored.rows.filter((x) => x.approved).length, 0);
     assert.equal((await call("approve", { event, id: "1" }, lead)).code, 200);
     assert.equal((await sync([])).rows.filter((x) => x.approved).length, 1);
+    const purge = (token, deletedAt) =>
+      call(
+        "report-state",
+        { event, id: "1", rev: 2, deletedAt, action: "purge" },
+        token,
+      );
+    assert.equal((await purge(lead)).code, 409);
+    const { deletedAt } = (await move("delete", scout)).trash[0];
+    assert.equal((await purge(scout, deletedAt)).code, 403);
+    assert.equal((await purge(lead, "stale")).code, 409);
+    assert.deepEqual((await purge(lead, deletedAt)).purged, ["1"]);
+    assert.equal((await move("restore", lead)).code, 404);
+    const replay = await sync([{ ...r, rev: 3 }]);
+    assert.equal(replay.rows.length, 2);
+    assert.equal(replay.trash.length, 0);
+    assert.deepEqual(replay.purged, ["1"]);
+    for (const table of ["reports", "revisions", "decisions", "report_trash"])
+      assert.equal(
+        (await db.query("SELECT id FROM " + table + " WHERE id=$1", ["1"])).rows
+          .length,
+        0,
+      );
     const path = "plan/" + event + "/picklist";
     assert.equal((await call(path, { value: "623" }, scout, "PUT")).code, 403);
     assert.equal(

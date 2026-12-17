@@ -82,6 +82,7 @@ try {
   assert.equal(await p.locator(".record").count(), 2);
   await click("Close");
   await p.getByRole("button", { name: /Records/ }).click();
+  const dialogCount = dialogs.length;
   await button("Delete").first().click();
   await button("Trash (1)").waitFor();
   await p.reload();
@@ -113,6 +114,15 @@ try {
     "Averages",
   ]) {
     await click(view);
+    if (view === "Mean uncertainty") {
+      assert.equal(await p.locator(".aPlot .box-mark").count(), 3);
+      assert.equal(await p.locator(".aPlot .mean-interval").count(), 3);
+    }
+    assert(
+      await p
+        .locator(".number-axis span")
+        .evaluateAll((ticks) => ticks.every((t) => t.clientHeight < 30)),
+    );
     await fit();
   }
   await fit();
@@ -120,6 +130,15 @@ try {
   await fit();
   await click("Scout");
   await fit();
+  await p.getByRole("button", { name: /Records/ }).click();
+  await button("Delete").first().click();
+  await click("Trash (1)");
+  await click("Permanently delete");
+  await click("Cancel");
+  await click("Permanently delete");
+  await click("Delete forever");
+  await button("Trash (0)").waitFor();
+  assert.equal(dialogs.length, dialogCount);
   assert.equal(errors.length, 0);
   console.log("QR import, manual match, compare, phone and desktop passed");
 } finally {

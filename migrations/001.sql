@@ -49,3 +49,10 @@ CREATE TABLE IF NOT EXISTS report_trash (
   removed_at timestamptz NOT NULL DEFAULT now(),
   previous_status text NOT NULL
 );
+
+-- Only retain enough to block stale offline edits and QR replays.
+CREATE TABLE IF NOT EXISTS purged_reports (
+  event text NOT NULL,
+  id text NOT NULL,
+  PRIMARY KEY(event,id)
+);

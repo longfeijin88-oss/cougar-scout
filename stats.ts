@@ -39,8 +39,8 @@ export function margin(x: number[]): number | null {
     : (jStat.studentt.inv(0.975, x.length - 1) * jStat.stdev(x, true)) /
         Math.sqrt(x.length);
 }
-export function box(x: number[]) {
-  if (x.length < 5) return null;
+export function box(x: number[], minimum: 2 | 5 = 5) {
+  if (x.length < minimum) return null;
   const a = x.slice().sort((a, b) => a - b);
   function quantile(p: number) {
     const i = p * (a.length - 1),

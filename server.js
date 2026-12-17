@@ -115,7 +115,13 @@ export async function sync(db, event, user, rows) {
   const rejected = [];
   if (rows.length)
     await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
+  const purged = new Set(
+    (
+      await db.query("SELECT id FROM purged_reports WHERE event=$1", [event])
+    ).rows.map((x) => x.id),
+  );
   for (const raw of rows) {
+    if (purged.has(raw?.id)) continue;
     if (!valid(raw, event, user)) {
       rejected.push(raw?.id);
       continue;
@@ -191,6 +197,7 @@ export async function sync(db, event, user, rows) {
         approved: status === "approved",
         superseded: status === "superseded",
       })),
+    purged: [...purged],
     rejected,
   };
 }
@@ -380,14 +387,14 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
       !validEvent(event) ||
       typeof id !== "string" ||
       !Number.isSafeInteger(rev) ||
-      !["delete", "restore"].includes(action)
+      !["delete", "restore", "purge"].includes(action)
     )
       throw error(400, "Invalid record action.");
     const result = await transaction(pool, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [event]);
       const row = (
         await db.query(
-          "SELECT owner,robot,match_key,body,status,actor,previous_status FROM reports LEFT JOIN report_trash USING(id) WHERE event=$1 AND id=$2",
+          "SELECT owner,robot,match_key,body,status,actor,removed_at,previous_status FROM reports LEFT JOIN report_trash USING(id) WHERE event=$1 AND id=$2",
           [event, id],
         )
       ).rows[0];
@@ -405,7 +412,23 @@ export function makeApp(pool, tba = proxy(process.env.TBA_AUTH_KEY)) {
           409,
           "Report changed. Sync and review the new version first.",
         );
-      if (action === "delete" && !row.actor) {
+      if (action === "purge") {
+        if (req.user.role !== "lead")
+          throw error(403, "Only leads can permanently delete reports.");
+        if (
+          !row.actor ||
+          new Date(row.removed_at).toISOString() !== req.body.deletedAt
+        )
+          throw error(409, "Trash changed. Sync and review the report again.");
+        await db.query("INSERT INTO purged_reports(event,id) VALUES($1,$2)", [
+          event,
+          id,
+        ]);
+        await db.query("DELETE FROM decisions WHERE id=$1", [id]);
+        await db.query("DELETE FROM revisions WHERE id=$1", [id]);
+        await db.query("DELETE FROM report_trash WHERE id=$1", [id]);
+        await db.query("DELETE FROM reports WHERE id=$1", [id]);
+      } else if (action === "delete" && !row.actor) {
         await db.query(
           "INSERT INTO report_trash(id,actor,previous_status) VALUES($1,$2,$3)",
           [id, req.user.id, row.status],

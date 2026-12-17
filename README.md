@@ -40,7 +40,9 @@ Powered by [The Blue Alliance](https://www.thebluealliance.com).
 
 ## Delete or restore a report
 
-Open Records or a team profile, select Delete and confirm the team and match. Trash keeps the original report and its revision history. Deleted reports are excluded from active exports and performance calculations. Open Trash and select Restore to recover one.
+Open Records or a team profile, select Delete to move a report to Trash immediately. Trash keeps the original report and its revision history. Deleted reports are excluded from active exports and performance calculations. Open Trash and select Restore to recover one immediately.
+
+For permanent removal, open Trash, select Permanently delete and then Delete forever on the same row. Shared events require a lead. This removes the report, revisions and review decisions. The app retains only the event key and report ID to prevent replay. Other devices update on sync. This cannot erase copies already exported.
 
 Shared accounts must be online and the report must be synced. Leads can manage all reports. Other users can delete their own reports and undo their own deletions. Only a lead can undo a lead deletion. In single-device mode, these actions work offline for all local records. If a restored report competes with another for the same robot and match, a lead must resolve the conflict before either counts.
 

@@ -6,7 +6,14 @@ export type Row = Report & {
   deletedBy?: string;
   deletedAt?: string;
 };
-type Store = { trash?: Row[]; rows: Row[]; queue: Row[]; history: Row[] };
+type Action = "delete" | "restore" | "purge";
+type Store = {
+  purged?: string[];
+  trash?: Row[];
+  rows: Row[];
+  queue: Row[];
+  history: Row[];
+};
 const blank = (): Store => ({ rows: [], queue: [], history: [] });
 const key = (event: string) =>
   "623-" + (session?.user.id || "local") + "-" + event;
@@ -14,6 +21,7 @@ export const load = async (event: string): Promise<Store> =>
   (await get(key(event))) || blank();
 const group = (a: Report, b: Report) => a.match === b.match && a.num === b.num;
 export function merge(s: Store, r: Row, shared: boolean) {
+  if (s.purged?.includes(r.id)) throw Error("Report permanently deleted.");
   if (s.trash?.some((x) => x.id === r.id))
     throw Error("Report is in Trash. Restore it first.");
   const old = s.rows.find((x) => x.id === r.id);
@@ -48,17 +56,43 @@ export async function approve(r: Row) {
     ),
   }));
 }
-export function localState(
-  s: Store,
-  r: Row,
-  action: "delete" | "restore",
-): Store {
+function forget(s: Store, ids: string[]): Store {
+  if (!ids.length) return s;
+  const gone = new Set([...(s.purged || []), ...ids]);
+  const keep = (r: Row) => !gone.has(r.id);
+  return {
+    purged: [...gone],
+    queue: s.queue.filter(keep),
+    history: s.history.filter(keep),
+    rows: s.rows.filter(keep),
+    trash: s.trash?.filter(keep),
+  };
+}
+function removeDrafts(event: string, ids: string[]) {
+  if (!ids.length) return;
+  const gone = new Set(ids);
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith('["draft",')) continue;
+      const [, scope, , , id] = JSON.parse(k);
+      if (scope === event && gone.has(id)) localStorage.removeItem(k);
+    }
+  } catch {
+    /* Storage can be disabled in private browsing. */
+  }
+}
+export function localState(s: Store, r: Row, action: Action): Store {
   const trash = s.trash || [];
   const item = (action === "delete" ? s.rows : trash).find(
     (x) => x.id === r.id,
   );
   if (!item || item.rev !== r.rev)
     throw Error("Record changed. Reopen Records.");
+  if (action === "purge") {
+    if (!r.deletedAt || item.deletedAt !== r.deletedAt)
+      throw Error("Trash changed. Reopen Records.");
+    return forget(s, [item.id]);
+  }
   if (action === "delete")
     return {
       ...s,
@@ -80,11 +114,14 @@ export function localState(
     rows: [...rows, { ...restored, approved: !conflict && restored.approved }],
   };
 }
-export async function changeState(r: Row, action: "delete" | "restore") {
-  if (!session)
-    return update<Store>(key(r.event), (s) =>
+export async function changeState(r: Row, action: Action) {
+  if (!session) {
+    await update<Store>(key(r.event), (s) =>
       localState(s || blank(), r, action),
     );
+    if (action === "purge") removeDrafts(r.event, [r.id]);
+    return;
+  }
   if (!navigator.onLine) throw Error("Reconnect to change shared records.");
   if ((await load(r.event)).queue.some((x) => x.id === r.id))
     throw Error("Sync this report before deleting it.");
@@ -92,6 +129,7 @@ export async function changeState(r: Row, action: "delete" | "restore") {
     event: r.event,
     id: r.id,
     rev: r.rev,
+    deletedAt: r.deletedAt,
     action,
   });
   await reconcile(r.event, [], result);
@@ -108,11 +146,11 @@ export async function sync(event: string) {
 async function reconcile(
   event: string,
   sent: Row[],
-  result: { rows: Row[]; trash?: Row[]; rejected: string[] },
+  result: { purged?: string[]; rows: Row[]; trash?: Row[]; rejected: string[] },
 ) {
   const trash = result.trash || [];
   await update<Store>(key(event), (current) => {
-    const s = current || blank();
+    const s = forget(current || blank(), result.purged || []);
     const queue = s.queue.filter(
       (r) =>
         !trash.some((x) => x.id === r.id) &&
@@ -132,8 +170,9 @@ async function reconcile(
         approved: !conflict && !result.rejected.includes(r.id),
       });
     }
-    return remote;
+    return forget(remote, s.purged || []);
   });
+  removeDrafts(event, result.purged || []);
   if (result.rejected.length)
     throw Error("Upload rejected. Check account and revision in Records.");
 }

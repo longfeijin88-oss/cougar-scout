@@ -391,7 +391,7 @@ function Entry({
     <>
       {banner}
       {warning}
-      <section className="card scout-assign">
+      <section className="card scout-assign" data-pit={pit}>
         {!pit && (
           <>
             <label>
@@ -400,6 +400,7 @@ function Entry({
                 disabled={!!r.id}
                 list="match-list"
                 placeholder="qm1"
+                title="Examples include pm1, qm1 and sf2m1"
                 value={r.match}
                 onChange={(e) =>
                   assign(e.target.value.trim().toLowerCase(), r.station)
@@ -424,9 +425,6 @@ function Entry({
                 </button>
               ))}
             </div>
-            <small className="muted">
-              Use pm1, qm1 or a playoff ID like sf2m1.
-            </small>
           </>
         )}
         <label>

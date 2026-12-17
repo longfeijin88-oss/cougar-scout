@@ -276,13 +276,17 @@ export function Averages(p: Props) {
           <button onClick={() => p.profile("623")}>623</button>
           <strong>Next · {next?.key.toUpperCase() || "TBD"}</strong>
         </div>
-        <p>
-          Recent totals　
-          {home.reports
-            .slice(-3)
-            .map((r) => r.match.toUpperCase() + " " + fmt(value(r, "total")))
-            .join("  →  ") || "No reports yet"}
-        </p>
+        <div className="recent">
+          <small>Recent totals</small>
+          {home.reports.length
+            ? home.reports.slice(-3).map((r) => (
+                <span key={r.id}>
+                  <small>{r.match.toUpperCase()}</small>
+                  <b>{fmt(value(r, "total"))}</b>
+                </span>
+              ))
+            : "No reports yet"}
+        </div>
         <button
           className="gold"
           disabled={selected.length < 2 || selected.length > 6}
@@ -341,6 +345,18 @@ const colors = [
 ];
 const symbols = ["●", "◆", "▲", "■", "✦", "✚"];
 const modes = ["Averages", "Trends", "Distribution", "Mean uncertainty"];
+function scale(low: number, high: number) {
+  const rough = (high - low) / 5;
+  const base = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].find((n) => n * base >= rough)! * base;
+  const first = Math.floor(low / step),
+    last = Math.ceil(high / step);
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) =>
+    Number(((first + i) * step).toPrecision(8)),
+  );
+  const fraction = (n: number) => (n / step - first) / (last - first);
+  return { ticks, fraction };
+}
 function Chart({
   list,
   k,
@@ -353,177 +369,325 @@ function Chart({
   rolling: boolean;
 }) {
   const rating = metrics.indexOf(k) > 2;
-  const data = list.map((t) => {
+  const unit = rating ? "rating" : "points";
+  const data = list.map((t, i) => {
     const raw = t.reports.map((r) => value(r, k));
     const x = raw.filter((v) => v != null);
-    const trend = raw.map((v, i) =>
-      rolling
-        ? i < 2 || raw.slice(i - 2, i + 1).some((n) => n == null)
-          ? null
-          : mean(raw.slice(i - 2, i + 1) as number[])
-        : v,
-    );
-    return { t, x, avg: mean(x), m: margin(x), b: box(x), trend, raw };
+    const trend = raw.map((v, j) => {
+      if (!rolling) return v;
+      const recent = raw
+        .slice(Math.max(0, j - 2), j + 1)
+        .filter((n) => n != null);
+      return recent.length === 3 ? mean(recent) : null;
+    });
+    return {
+      t,
+      raw,
+      x,
+      trend,
+      color: colors[i],
+      avg: mean(x),
+      m: mode === 3 ? margin(x) : null,
+      b: mode >= 2 ? box(x, mode === 3 ? 2 : 5) : null,
+    };
   });
-  const low =
-    mode === 3 ? Math.min(0, ...data.map((d) => (d.avg ?? 0) - (d.m ?? 0))) : 0;
+  const low = Math.min(0, ...data.map((d) => (d.avg ?? 0) - (d.m ?? 0)));
   const high = Math.max(
     rating ? 10 : 1,
-    ...data.flatMap((d) => [
-      ...d.x,
-      (d.avg ?? 0) + (mode === 3 ? (d.m ?? 0) : 0),
-    ]),
+    ...data.flatMap((d) =>
+      mode === 0 ? [d.avg ?? 0] : [...d.x, (d.avg ?? 0) + (d.m ?? 0)],
+    ),
   );
-  const pos = (v: number) => 9 + (242 * (v - low)) / (high - low);
+  const { ticks, fraction } = scale(low, high);
+  const px = (v: number) => 10 + 340 * fraction(v);
+  const py = (v: number) => 166 - 154 * fraction(v);
+  const count = Math.max(1, ...data.map((d) => d.raw.length));
+  const ordinal = (i: number) => 43 + (304 * i) / Math.max(1, count - 1);
+  const noData = data.every((d) => !d.x.length);
   return (
-    <div className="card aPlot">
-      <h3>{labels[k]}</h3>
-      <small>
-        {mode === 1 ? "Match order · " : ""}
-        {mode === 1 && rating ? "1" : fmt(low)} – {fmt(high)}{" "}
-        {rating ? "rating" : "pts"}
-      </small>
-      {data.map(({ t, avg, m, x, b, trend, raw }, i) => {
-        const px = (j: number) => 9 + (242 * j) / Math.max(1, trend.length - 1);
-        const py = (v: number) =>
-          49 - (42 * (v - (rating ? 1 : 0))) / (high - (rating ? 1 : 0));
-        return (
-          <details key={t.num} style={{ color: colors[i] }}>
-            <summary>
-              <b>
-                {symbols[i]} {t.num}
-              </b>
-              　{fmt(avg)}
-              {mode === 3 &&
-                (m == null ? " · Insufficient data" : " ± " + fmt(m))}
-              　
-              <small>
-                n = {x.length}
-                {mode === 3 && x.length < 5 ? " · small sample" : ""}
-              </small>
-              {x.length > 0 && (
-                <svg
-                  aria-hidden="true"
-                  viewBox={mode === 1 ? "0 0 260 56" : "0 0 260 32"}
-                >
-                  <path
-                    stroke="#ded8d5"
-                    d={mode === 1 ? "M9 49H251" : "M9 16H251"}
-                  />
-                  {mode === 0 && (
-                    <rect
-                      x="9"
-                      y="10"
-                      width={pos(avg!) - 9}
-                      height="12"
-                      rx="3"
+    <section className="card aPlot">
+      <div className="plot-title">
+        <h3>{labels[k]}</h3>
+        <small>{rating ? "Rating · 1–10" : "Points"}</small>
+      </div>
+      {noData ? (
+        <p className="plot-empty">No {labels[k].toLowerCase()} observations</p>
+      ) : (
+        <>
+          {mode === 1 &&
+            (data.some((d) => d.trend.some((n) => n !== null)) ? (
+              <svg
+                className="trend"
+                viewBox="0 0 360 208"
+                role="img"
+                aria-label={labels[k] + " by match order in " + unit}
+              >
+                {ticks.map((v) => (
+                  <g key={v}>
+                    <line
+                      x1={36}
+                      x2={350}
+                      y1={py(v)}
+                      y2={py(v)}
+                      className="guide"
                     />
-                  )}
-                  {mode === 1 &&
-                    trend.map((v, j) =>
-                      v == null ? null : (
-                        <g key={j}>
-                          {trend[j - 1] != null && (
-                            <line
-                              x1={px(j - 1)}
-                              x2={px(j)}
-                              y1={py(trend[j - 1]!)}
-                              y2={py(v)}
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            />
-                          )}
-                          <circle cx={px(j)} cy={py(v)} r="3.5" />
-                        </g>
-                      ),
+                    <text x={29} y={py(v) + 4} textAnchor="end">
+                      {v}
+                    </text>
+                  </g>
+                ))}
+                <path d="M36 12 V166 H350" className="axis" />
+                {Array.from(
+                  { length: count },
+                  (_, i) =>
+                    (i === count - 1 ||
+                      (i % Math.ceil(count / 7) === 0 &&
+                        count - 1 - i >= Math.ceil(count / 14))) && (
+                      <g key={i}>
+                        <path d={`M${ordinal(i)} 166v5`} className="axis" />
+                        <text x={ordinal(i)} y={184} textAnchor="middle">
+                          {i + 1}
+                        </text>
+                      </g>
+                    ),
+                )}
+                <text x={192} y={203} textAnchor="middle">
+                  Match order
+                </text>
+                {data.map(({ t, color, trend }, i) => (
+                  <g key={t.num} stroke={color}>
+                    <path
+                      fill="none"
+                      strokeWidth="2.4"
+                      strokeDasharray={
+                        ["", "7 3", "2 3", "9 3 2 3", "12 4", "4 3"][i]
+                      }
+                      d={trend
+                        .map((v, j) =>
+                          v == null
+                            ? ""
+                            : (trend[j - 1] == null ? "M" : "L") +
+                              ordinal(j) +
+                              " " +
+                              py(v),
+                        )
+                        .join(" ")}
+                    />
+                    {trend.map(
+                      (v, j) =>
+                        v != null && (
+                          <circle
+                            key={j}
+                            cx={ordinal(j)}
+                            cy={py(v)}
+                            r={count > 30 ? 1.5 : 3.2}
+                            fill={color}
+                          >
+                            <title>
+                              {t.num} · {t.reports[j].match.toUpperCase()} ·{" "}
+                              {fmt(v)} {unit}
+                            </title>
+                          </circle>
+                        ),
                     )}
-                  {mode === 2 && b && (
-                    <g stroke="currentColor" strokeWidth="1.5">
-                      <path
-                        d={
-                          "M" +
-                          pos(b.low) +
-                          " 8v16m0 -8H" +
-                          pos(b.high) +
-                          "m0 -8v16"
-                        }
-                      />
-                      <rect
-                        x={pos(b.q1)}
-                        width={pos(b.q3) - pos(b.q1)}
-                        y="4"
-                        height="24"
-                        fill="white"
-                      />
+                  </g>
+                ))}
+              </svg>
+            ) : (
+              <p className="plot-empty">Needs three consecutive observations</p>
+            ))}
+          {data.map(({ t, avg, m, x, b, color }, i) => {
+            const ci =
+              m != null && avg != null
+                ? fmt(avg - m) + " to " + fmt(avg + m)
+                : null;
+            const height = mode === 3 ? 56 : mode === 0 ? 32 : 38;
+            const team = (
+              <b style={{ color }}>
+                {symbols[i]} &nbsp;{t.num}
+              </b>
+            );
+            return (
+              <div className="plot-row" key={t.num}>
+                <div className="plot-label">
+                  {team}
+                  <span>
+                    {avg === null ? (
+                      "No data"
+                    ) : (
+                      <>
+                        <strong>
+                          {fmt(avg)}
+                          {m != null ? " ± " + fmt(m) : ""}
+                        </strong>{" "}
+                        {rating ? "/ 10" : "pts"} <small>n = {x.length}</small>
+                      </>
+                    )}
+                  </span>
+                </div>
+                {mode !== 1 && avg != null && (
+                  <svg
+                    width="100%"
+                    height={height}
+                    viewBox={`0 0 360 ${height}`}
+                    preserveAspectRatio="none"
+                    role="img"
+                    aria-label={
+                      `Team ${t.num}, mean ${fmt(avg)} ${unit}` +
+                      (b
+                        ? `, Q1 ${fmt(b.q1)}, median ${fmt(b.median)}, Q3 ${fmt(b.q3)}`
+                        : "") +
+                      (ci ? ", 95% interval " + ci : "")
+                    }
+                    style={{ color }}
+                  >
+                    {ticks.map((v) => (
                       <line
-                        x1={pos(b.median)}
-                        x2={pos(b.median)}
-                        y1="4"
-                        y2="28"
-                        strokeWidth="3"
-                      />
-                    </g>
-                  )}
-                  {mode === 2 &&
-                    x.map((v, j) => (
-                      <circle
-                        key={j}
-                        r="3"
-                        opacity=".73"
-                        cx={pos(v)}
-                        cy={10 + (j % 3) * 6}
+                        key={v}
+                        className="guide"
+                        x1={px(v)}
+                        x2={px(v)}
+                        y1={0}
+                        y2={height}
                       />
                     ))}
-                  {mode === 3 && (
-                    <>
-                      {m != null && (
-                        <path
-                          d={
-                            "M" +
-                            pos(avg! - m) +
-                            " 8v16m0 -8H" +
-                            pos(avg! + m) +
-                            "m0 -8v16"
-                          }
-                          stroke="currentColor"
-                          strokeWidth="2"
+                    {mode === 0 ? (
+                      <>
+                        <rect
+                          x={10}
+                          y={6}
+                          width={340}
+                          height={20}
+                          rx={3}
+                          fill="currentColor"
+                          opacity=".07"
                         />
-                      )}
-                      <circle cx={pos(avg!)} cy="16" r="5" />
-                    </>
-                  )}
-                </svg>
-              )}
-            </summary>
-            {mode === 2 && b && (
-              <p>
-                Whiskers {fmt(b.low)}, {fmt(b.high)} · Q1 {fmt(b.q1)} · Median{" "}
-                {fmt(b.median)} · Q3 {fmt(b.q3)}
-              </p>
-            )}
-            {mode === 3 && m != null && (
-              <p>
-                95% interval [{fmt(avg! - m)}, {fmt(avg! + m)}]
-              </p>
-            )}
-            {t.reports.map((r, j) => (
-              <p key={r.id}>
-                <b>{r.match.toUpperCase()}</b> {fmt(raw[j])}
-                {mode === 1 && rolling
-                  ? " · Rolling " + fmt(trend[j])
-                  : ""}{" "}
-                {r.notes}
-              </p>
+                        <rect
+                          x={10}
+                          y={6}
+                          width={px(avg) - 10}
+                          height={20}
+                          rx={3}
+                          fill="currentColor"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {b && (
+                          <g
+                            className="box-mark"
+                            stroke="currentColor"
+                            strokeWidth={1.8}
+                          >
+                            <path
+                              d={`M${px(b.low)} 18H${px(b.high)} M${px(b.low)} 11v14 M${px(b.high)} 11v14`}
+                            />
+                            <rect
+                              x={px(b.q1)}
+                              y={7}
+                              width={px(b.q3) - px(b.q1)}
+                              height={22}
+                              fill="white"
+                            />
+                            <rect
+                              x={px(b.q1)}
+                              y={7}
+                              width={px(b.q3) - px(b.q1)}
+                              height={22}
+                              fill="currentColor"
+                              fillOpacity=".22"
+                            />
+                            <line
+                              x1={px(b.median)}
+                              x2={px(b.median)}
+                              y1={6}
+                              y2={30}
+                              strokeWidth={3}
+                            />
+                          </g>
+                        )}
+                        {x.map(
+                          (v, j) =>
+                            (mode === 2 || !b || v < b.low || v > b.high) && (
+                              <circle
+                                key={j}
+                                cx={px(v)}
+                                cy={mode === 2 ? 18 + ((j % 3) - 1) * 4 : 18}
+                                r={3.5}
+                                fill="currentColor"
+                                opacity=".8"
+                              >
+                                <title>{v}</title>
+                              </circle>
+                            ),
+                        )}
+                        {m != null && (
+                          <g
+                            className="mean-interval"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                          >
+                            <path
+                              d={`M${px(avg - m)} 44H${px(avg + m)} M${px(avg - m)} 39v10 M${px(avg + m)} 39v10`}
+                            />
+                            <path
+                              d={`M${px(avg)} 38l6 6 -6 6 -6 -6Z`}
+                              fill="currentColor"
+                            />
+                          </g>
+                        )}
+                      </>
+                    )}
+                  </svg>
+                )}
+                {mode === 3 && avg != null && (
+                  <small className="ci-label">
+                    {ci ? "95% CI · " + ci : "One observation · no interval"}
+                  </small>
+                )}
+              </div>
+            );
+          })}
+          {mode !== 1 && (
+            <div className="number-axis">
+              {ticks.map((v) => (
+                <span key={v} style={{ left: fraction(v) * 100 + "%" }}>
+                  {v}
+                </span>
+              ))}
+            </div>
+          )}
+          <details className="observations">
+            <summary>Match values &amp; notes</summary>
+            {data.map(({ t, raw, b, trend }, i) => (
+              <div key={t.num}>
+                <b style={{ color: colors[i] }}>Team {t.num}</b>
+                {b && (
+                  <p>
+                    Q1 {fmt(b.q1)} · Median {fmt(b.median)} · Q3 {fmt(b.q3)}
+                  </p>
+                )}
+                {t.reports.map((r, j) => (
+                  <p key={r.id}>
+                    <b>{r.match.toUpperCase()}</b> {fmt(raw[j])}
+                    {mode === 1 && rolling
+                      ? " · Rolling " + fmt(trend[j])
+                      : ""}{" "}
+                    {r.notes}
+                  </p>
+                ))}
+                {!t.reports.length && <p>Unscouted</p>}
+              </div>
             ))}
-            {!t.reports.length && <p>Unscouted</p>}
           </details>
-        );
-      })}
-    </div>
+        </>
+      )}
+    </section>
   );
 }
 export function Compare(p: Props) {
-  const [mode, setMode] = useState(0),
+  const [finding, setFinding] = useState(false),
+    [mode, setMode] = useState(0),
     [rolling, setRolling] = useState(false),
     [q, setQ] = useState("");
   const all = teams(p),
@@ -537,8 +701,8 @@ export function Compare(p: Props) {
   );
   return (
     <section className="analytics">
-      <div className="card">
-        <div className="row">
+      <div className="team-picker">
+        <div className="row selected-teams">
           {list.map((t, i) => (
             <button
               key={t.num}
@@ -554,42 +718,56 @@ export function Compare(p: Props) {
           )}
         </div>
         {p.selected.length < 6 && (
-          <>
+          <div
+            className="team-search"
+            onFocus={() => setFinding(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setFinding(false);
+            }}
+          >
             <input
               aria-label="Find team"
-              placeholder="Find team by number or name"
+              placeholder="Add team by number or name"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
-            <div className="row">
-              {choices.slice(0, 6).map((t) => (
-                <button
-                  key={t.num}
-                  title={t.name}
-                  onClick={() => {
-                    toggle(p, t.num);
-                    setQ("");
-                  }}
-                >
-                  + {t.num}
-                  {q && " " + t.name}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        {list.length < 2 ? (
-          <p>
-            Select two to six teams. Add teams in Scout or load an event in
-            Matches.
-          </p>
-        ) : (
-          <Table p={p} list={list} />
+            {(q || finding || list.length < 2) && (
+              <div
+                className="row suggestions"
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                {!choices.length && (
+                  <small>
+                    {q
+                      ? "No matching teams"
+                      : "Add teams in Scout or load an event in Matches."}
+                  </small>
+                )}
+                {choices.slice(0, 6).map((t) => (
+                  <button
+                    key={t.num}
+                    title={t.name}
+                    onClick={() => {
+                      toggle(p, t.num);
+                      setFinding(false);
+                      setQ("");
+                    }}
+                  >
+                    + {t.num}
+                    {q && " " + t.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
+      {list.length < 2 && (
+        <p className="muted">Select two to six teams to compare.</p>
+      )}
       {list.length >= 2 && (
         <>
-          <div className="row">
+          <div className="plot-modes">
             {modes.map((m, i) => (
               <button
                 key={m}
@@ -606,22 +784,57 @@ export function Compare(p: Props) {
               {rolling ? "✓ " : ""}Three-match rolling mean
             </button>
           )}
-          <p className="muted">
-            {
-              [
-                "Bars start at zero.",
-                "Each line follows that team’s matches. Missing values break the line. A rolling value needs three consecutive observations.",
-                "Dots show every observation. With five or more, boxes show Q1, median and Q3 using linear interpolation at (n − 1)p. Whiskers reach the furthest values within 1.5 IQR. Dots beyond are outliers.",
-                "Approximate 95% t intervals estimate the mean, not the next score. Small samples, changing roles, opponents and subjective ratings limit precision.",
-              ][mode]
-            }{" "}
-            Tap a team row for match values and notes.
-          </p>
+          {mode === 3 && (
+            <div className="chart-key">
+              <span>
+                <i className="box-key" />
+                Middle 50% · median line
+              </span>
+              <span>
+                <i className="ci-key" />
+                Mean and 95% confidence interval
+              </span>
+            </div>
+          )}
+          {mode === 2 && (
+            <small>
+              Each dot is a match. Boxes show the middle 50% after five
+              observations.
+            </small>
+          )}
+          {mode === 1 && (
+            <small>
+              Matches run from earliest to latest for each team. Missing scores
+              break the line.
+            </small>
+          )}
           <div className="grid">
             {metrics.map((k) => (
               <Chart key={k} list={list} k={k} mode={mode} rolling={rolling} />
             ))}
           </div>
+          {mode >= 2 && (
+            <details className="chart-help">
+              <summary>How to read these plots</summary>
+              <p>
+                Boxes span the first to third quartiles. The line inside is the
+                median. Whiskers end at the outermost observations within 1.5
+                times the interquartile range. Dots beyond are outliers.
+              </p>
+              {mode === 3 && (
+                <p>
+                  The diamond marks the mean. The capped line gives its
+                  approximate 95% Student t confidence interval. With fewer than
+                  two observations there is no interval. Small samples and
+                  changing opponents can make these estimates unreliable.
+                </p>
+              )}
+            </details>
+          )}
+          <details className="table-view">
+            <summary>Full comparison table</summary>
+            <Table p={p} list={list} />
+          </details>
         </>
       )}
     </section>
